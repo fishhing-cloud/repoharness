@@ -4,7 +4,7 @@ from pathlib import Path
 
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import RuntimeConfig, ToolCall, ToolResult
-from repoharness.models.compatible import CompatibleModel
+from repoharness.models.base import ModelClient
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.settings import Settings, load_settings
 from repoharness.tools.list_files import ListFilesTool
@@ -33,8 +33,11 @@ def show_tool_result(call: ToolCall, result: ToolResult) -> None:
 
 
 def build_runtime(settings: Settings) -> AgentRuntime:
-    model = CompatibleModel(
-        api_key=settings.api_key, model=settings.model, base_url=settings.base_url
+    model = ModelClient(
+        api_format=settings.api_format,
+        api_key=settings.api_key,
+        model=settings.model,
+        base_url=settings.base_url,
     )
     tools = ToolRegistry(
         [
@@ -97,6 +100,6 @@ def main(project_dir: Path | None = None) -> int:
     except ValueError as error:
         print(f"配置提示：{error}")
         return 2
-    print(f"RepoHarness | 模型：{settings.model}")
+    print(f"RepoHarness | 协议：{settings.api_format} | 模型：{settings.model}")
     print(f"工作目录：{settings.workspace}")
     return chat(runtime)
