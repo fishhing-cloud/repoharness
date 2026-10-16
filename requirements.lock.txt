@@ -1,0 +1,20 @@
+# Verified environment: Python 3.12 / Conda repo / Windows.
+annotated-types==0.8.0
+colorama==0.4.6
+iniconfig==2.3.1
+librt==0.16.0
+mypy==1.20.2
+mypy_extensions==1.1.0
+packaging @ file:///home/conda/feedstock_root/build_artifacts/bld/rattler-build_packaging_1785888127/work
+pathspec==1.1.1
+pluggy==1.6.0
+pydantic==2.14.1
+pydantic_core==2.50.1
+Pygments==2.21.0
+pytest==9.1.1
+python-dotenv==1.2.4
+ruff==0.17.0
+setuptools==84.0.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+wheel==0.48.0

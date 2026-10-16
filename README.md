@@ -1,0 +1,45 @@
+# RepoHarness
+
+第一版是一个可以直接运行的交互式 Coding Agent：输入任务，模型自主选择工具，读取工具结果后继续行动，直到给出回答。执行路径沿用 learn-claude-code 的模型—工具—观察结果循环。
+
+## 怎么用
+
+1. 打开项目根目录的 **.env**，填写 DASHSCOPE_API_KEY。默认模型为 qwen-plus。
+2. 在 IDE 中选择 **repo** Conda 环境作为 Python 解释器。
+3. 直接运行 **main.py**，在程序里输入任务。
+
+如果使用终端，启动只需要 **python main.py**，不再传 run、demo、--prompt 或 --workspace 参数。
+
+可以输入：
+
+- 看一下这个项目的目录结构。
+- 找到 AgentRuntime 的定义，解释主循环。
+- 继续解释刚才的工具调用结果是怎么回到模型的。
+
+程序会显示调用了哪些工具和部分结果，然后打印 Agent 的回答。后续问题共享当前上下文。输入 **clear** 清空历史，输入 **exit** 退出；重新启动程序会开始新的会话。
+
+工作目录、模型和服务地址都放在 .env。默认工作目录是项目自身，可以修改 REPOHARNESS_WORKSPACE 指向你的代码仓库。不将密钥写入 Python 代码；文件工具不读取 .env 或 Git 内部数据。
+
+## 最值得先读的代码
+
+按这个顺序阅读：
+
+1. **main.py**：启动入口。
+2. **src/repoharness/app.py**：装配模型、工具和上下文，接收用户输入。
+3. **src/repoharness/runtime/loop.py**：模型调用工具，接收观察结果，再继续循环。
+4. **src/repoharness/tools/**：文件列表、读取、搜索，以及统一工具分发。
+5. **src/repoharness/context/conversation.py**：保存用户消息、模型消息和工具结果。
+6. **src/repoharness/models/compatible.py**：把内部结构转换成模型 API 的格式。
+
+Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不包含 PR Review 业务逻辑。
+
+## 当前能力
+
+- 工具：list_files、read_file、search_text。
+- 上下文：同一程序内连续多轮对话，保存完整消息历史和工具结果。
+- 模型：真实 Qwen-compatible Tool Calling；ScriptedModel 留作开发测试。
+- 基础保护：文件边界、工具参数校验、轮数和工具调用上限。
+
+目前工具只读；文件编辑、执行测试、上下文压缩、PR Review 专用输出和持久化恢复会在后续模块中增加。
+
+测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。
