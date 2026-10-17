@@ -3,9 +3,9 @@ import json
 import pytest
 
 from repoharness.contracts import ModelResponse, RuntimeConfig, ToolCall, ToolDefinition
-from repoharness.models.fake import ScriptedModel
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.tools.registry import ToolRegistry
+from tests.fakes import ScriptedModel
 
 
 class EchoTool:
@@ -40,7 +40,7 @@ def make_runtime(responses, tools=(), config=None):
 def test_final_text_needs_one_round_and_no_tools():
     runtime, model = make_runtime([ModelResponse(content="answer")])
     result = runtime.run("question")
-    assert (result.status, result.rounds, result.tool_calls) == ("completed", 1, 0)
+    assert (result.status, result.rounds, result.tool_counts) == ("completed", 1, 0)
     assert result.final_text == "answer"
     assert [m.role for m in model.requests[0][0]] == ["system", "user"]
 
@@ -73,7 +73,7 @@ def test_multiple_tools_execute_in_order_before_next_model_turn():
         [tool],
     )
     result = runtime.run("two calls")
-    assert result.tool_calls == 2
+    assert result.tool_counts == 2
     assert tool.values == ["first", "second"]
     assert [m.tool_call_id for m in model.requests[1][0][-2:]] == ["a", "b"]
 

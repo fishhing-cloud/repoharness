@@ -1,16 +1,39 @@
+"""定义工具、分发器接口，以及可以直接反馈给模型的预期失败。"""
+
 from typing import Any, Protocol
 
 from repoharness.contracts import ToolCall, ToolDefinition, ToolResult
 
 
-class Tool(Protocol):
-    @property
-    def definition(self) -> ToolDefinition: ...
+class ToolError(Exception):
+    """携带稳定错误类型和纠正建议，供分发器转换为失败观察结果。"""
 
-    def invoke(self, arguments: dict[str, Any]) -> str: ...
+    def __init__(self, error_type: str, message: str) -> None:
+        """保存对模型可见的错误说明，不包含底层异常或宿主敏感信息。"""
+        super().__init__(message)
+        self.error_type = error_type
+
+
+class Tool(Protocol):
+    """约定工具提供参数 schema，并将一次执行结果返回为文本。"""
+
+    @property
+    def definition(self) -> ToolDefinition:
+        """返回工具名称、用途和参数约束，供模型选择调用。"""
+        ...
+
+    def invoke(self, arguments: dict[str, Any]) -> str:
+        """校验并执行一次调用；预期失败通过异常交给分发器处理。"""
+        ...
 
 
 class ToolExecutor(Protocol):
-    def definitions(self) -> list[ToolDefinition]: ...
+    """供 Runtime 使用的工具集合接口，隔离循环与具体文件操作。"""
 
-    def execute(self, call: ToolCall) -> ToolResult: ...
+    def definitions(self) -> list[ToolDefinition]:
+        """返回当前工具定义的独立快照。"""
+        ...
+
+    def execute(self, call: ToolCall) -> ToolResult:
+        """按名称分发调用，将工具失败包装为可回传的结果。"""
+        ...

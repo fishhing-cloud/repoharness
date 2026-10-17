@@ -66,7 +66,7 @@ def test_parameter_schema_is_enforced(tmp_path, arguments):
 
 def test_missing_file_returns_observation(tmp_path):
     result = read(ToolRegistry([ReadFileTool(tmp_path)]), {"path": "missing"})
-    assert result.error_type == "execution_error"
+    assert result.error_type == "file_not_found"
 
 
 def test_duplicate_tool_registration_is_rejected(tmp_path):

@@ -4,7 +4,7 @@
 
 ## 怎么用
 
-1. 打开项目根目录的 **.env**，填写 REPOHARNESS_API_KEY。默认模型为 qwen-plus。
+1. 打开项目根目录的 **.env**，明确填写协议、API Key、模型与服务基址。
 2. 在 IDE 中选择 **repo** Conda 环境作为 Python 解释器。
 3. 直接运行 **main.py**，在程序里输入任务。
 
@@ -29,23 +29,25 @@
 3. **src/repoharness/runtime/loop.py**：模型调用工具，接收观察结果，再继续循环。
 4. **src/repoharness/tools/**：文件列表、读取、搜索，以及统一工具分发。
 5. **src/repoharness/context/conversation.py**：保存用户消息、模型消息和工具结果。
-6. **src/repoharness/models/compatible.py**：把内部结构转换成模型 API 的格式。
+6. **src/repoharness/models/model_client.py** 与两个 message_adapter：调用官方 SDK，转换协议格式。
 
 Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不包含 PR Review 业务逻辑。
 
 ## 当前能力
 
-- 工具：list_files、read_file、search_text。
+- 工具：list_files、find_files、read_file、search_text；支持目录/搜索分页、行范围读取和长行续读。
 - 上下文：同一程序内连续多轮对话，保存完整消息历史和工具结果。
-- 模型：真实 Qwen-compatible Tool Calling；ScriptedModel 留作开发测试。
-- 基础保护：文件边界、工具参数校验、轮数和工具调用上限。
+- 模型：OpenAI-compatible 与 Anthropic 两种 SDK 格式；离线 ScriptedModel 仅放在 tests 中。
+- 基础保护：共享路径边界、具体参数反馈、文件失败分类、输出/扫描限额、轮数和工具调用上限。
 
 目前工具只读；文件编辑、执行测试、上下文压缩、PR Review 专用输出和持久化恢复会在后续模块中增加。
 
-测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。
+测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。工具使用和源码阅读顺序见 [第二天说明](docs/day02-tools.md)，当前里程碑见 [执行计划](docs/project-plan.md)。
 
 ## 模型协议
 
 .env 中必须显式填写 REPOHARNESS_API_FORMAT=openai 或 anthropic。密钥使用 REPOHARNESS_API_KEY，模型和地址由你所用服务决定。仍然直接运行 main.py；详见 [模型协议与 Loop 的对应关系](docs/model-protocols.md)。
 
-实际大模型调用集中在 src/repoharness/models/base.py 的具体类 ModelClient.complete() 中。app 直接创建这个类，格式转换辅助函数不发送请求。
+实际大模型调用集中在 src/repoharness/models/model_client.py 的具体类 ModelClient.complete() 中。app 直接创建这个类，格式转换辅助函数不发送请求。
+
+第二天工程验收：四个只读工具、失败后的继续执行及真实仓库定位读取已验证；详见 [验收记录](docs/day02-validation.md)。

@@ -1,6 +1,6 @@
 # 单个 ModelClient.complete 实现两种格式
 
-现在 models/base.py 中的 ModelClient 是可实例化的具体类，不再是 Protocol。
+现在 models/model_client.py 中的 ModelClient 是可实例化的具体类，不再是 Protocol。
 app.build_runtime() 只构造一个 ModelClient，并把 .env 中明确声明的 api_format 传给它。
 
 调用路径就是：
@@ -14,9 +14,9 @@ app.build_runtime() 只构造一个 ModelClient，并把 .env 中明确声明的
 
 ## 从哪里读代码
 
-先看 models/base.py 的 __init__ 和 complete。两种格式的 SDK 调用、请求参数和 ModelResponse 返回分支都在 complete 中。
+先看 models/model_client.py 的 __init__ 和 complete。两种格式的 SDK 调用、请求参数和 ModelResponse 返回分支都在 complete 中。
 
-compatible.py 与 anthropic.py 只剩纯数据格式转换函数，不再定义独立模型类或 complete 方法。
+openai_message_adapter.py 与 anthropic_message_adapter.py 只剩纯数据格式转换函数，不再定义独立模型类或 complete 方法。
 HTTP、认证与响应解析交给官方 openai / anthropic SDK；工具仍由 Loop 执行。
 
 ## .env 必须声明格式

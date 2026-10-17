@@ -18,7 +18,9 @@ def make_client():
 
     def create(api_format):
         client = ModelClient(
-            api_format=api_format, api_key="test-only", model="test",
+            api_format=api_format,
+            api_key="test-only",
+            model="test",
             base_url="https://example.invalid/v1",
         )
         clients.append(client)
@@ -51,10 +53,14 @@ def history():
         Message(
             role="assistant",
             content="answer",
-            provider_metadata={"anthropic": {"content": [
-                {"type": "thinking", "thinking": "internal", "signature": "signed"},
-                {"type": "text", "text": "answer"},
-            ]}},
+            provider_metadata={
+                "anthropic": {
+                    "content": [
+                        {"type": "thinking", "thinking": "internal", "signature": "signed"},
+                        {"type": "text", "text": "answer"},
+                    ]
+                }
+            },
         ),
     ]
 
@@ -146,7 +152,9 @@ def test_complete_reuses_encoding_but_decodes_each_new_reply(api_format, sdk_cal
     )
     calls = sdk_call(api_format, [deepcopy(reply) for _ in range(3)])
     client = ModelClient(
-        api_format=api_format, api_key="test-only", model="test",
+        api_format=api_format,
+        api_key="test-only",
+        model="test",
         base_url="https://example.invalid/v1",
     )
     adapter = openai_message_adapter if api_format == "openai" else anthropic_message_adapter
@@ -161,9 +169,11 @@ def test_complete_reuses_encoding_but_decodes_each_new_reply(api_format, sdk_cal
         assert client.complete(conversation.snapshot(), []).content == "ok"
         assert encode.call_count == encoded_count
         assert response.content == "ok"
-        conversation.append_assistant(ModelResponse(
-            tool_calls=[ToolCall(id="a", name="read_file", arguments="{}")],
-        ))
+        conversation.append_assistant(
+            ModelResponse(
+                tool_calls=[ToolCall(id="a", name="read_file", arguments="{}")],
+            )
+        )
         conversation.append_results([("a", ToolResult(ok=True, output="source"))])
         assert client.complete(conversation.snapshot(), []).content == "ok"
         added = encode.call_args.args[0]
@@ -181,45 +191,26 @@ def test_complete_reuses_encoding_but_decodes_each_new_reply(api_format, sdk_cal
 
 
 @pytest.mark.parametrize("api_format", ["openai", "anthropic"])
-def test_tool_definitions_encode_only_added_or_changed_tools(api_format, sdk_call, make_client):
+def test_fixed_tool_definitions_are_encoded_once(api_format, sdk_call, make_client):
+    """工具集合固定后，多轮完整快照复用首次编码，不再假设运行中动态注册工具。"""
     reply = (
         {"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}
         if api_format == "openai"
         else {"stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}
     )
-    requests = sdk_call(api_format, [deepcopy(reply) for _ in range(9)])
+    requests = sdk_call(api_format, [deepcopy(reply) for _ in range(3)])
     client = make_client(api_format)
     adapter = openai_message_adapter if api_format == "openai" else anthropic_message_adapter
-    first = ToolDefinition(name="read", description="read", parameters={"type": "object"})
-    second = ToolDefinition(name="search", description="search", parameters={"type": "object"})
-    messages = [Message(role="user", content="inspect")]
+    tools = [
+        ToolDefinition(name="read", description="read", parameters={"type": "object"}),
+        ToolDefinition(name="search", description="search", parameters={"type": "object"}),
+    ]
     with patch.object(adapter, "encode_tool", wraps=adapter.encode_tool) as encode:
-        client.complete(messages, [first])
-        assert encode.call_count == 1
-        saved = deepcopy(requests[0]["tools"])
-        client.complete(messages, [first.model_copy(deep=True)])
-        assert encode.call_count == 1
-        client.complete(messages, [first, second])
-        assert encode.call_count == 2
-        client.complete(messages, [second, first])
-        assert encode.call_count == 2
-        expected = [adapter.encode_tool(second), adapter.encode_tool(first)]
-        assert requests[-1]["tools"] == expected
-        # Count only encodings performed by complete(), not the expectation above.
-        encode.reset_mock()
-        first.parameters["required"] = ["path"]
-        client.complete(messages, [second, first])
-        assert encode.call_count == 1
-        assert requests[0]["tools"] == saved
-        first.description = "changed description"
-        client.complete(messages, [second, first])
-        assert encode.call_count == 2
-        client.complete(messages, [first])
-        assert encode.call_count == 2
-        assert list(client._tool_cache) == ["read"]
-        client.complete(messages, [])
-        assert "tools" not in requests[-1]
-        assert client._tool_cache == {}
-        client.complete(messages, [first])
-        assert encode.call_count == 3
-
+        for index in range(3):
+            client.complete(
+                [Message(role="user", content=f"question {index}")],
+                [tool.model_copy(deep=True) for tool in tools],
+            )
+        assert encode.call_count == len(tools)
+    assert requests[0]["tools"] == requests[1]["tools"] == requests[2]["tools"]
+    assert requests[0]["tools"] is requests[1]["tools"]

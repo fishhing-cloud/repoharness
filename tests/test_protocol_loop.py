@@ -84,7 +84,7 @@ def test_complete_tool_round_trip_using_same_runtime(tmp_path, sdk_call, api_for
     assert result.status == "completed"
     assert result.final_text == "final answer"
     assert result.rounds == 2
-    assert result.tool_calls == 2
+    assert result.tool_counts == 2
     assert sum(usage.input_tokens for usage in result.usages) == 22
     if api_format == "openai":
         observations = requests[1]["messages"][-2:]
@@ -126,50 +126,51 @@ def test_truncated_tool_calls_do_not_execute(tmp_path, sdk_call, api_format, rea
         model, ToolRegistry([ReadFileTool(tmp_path)]), system_prompt="system"
     ).run("Read the file.")
     assert result.status == "model_incomplete"
-    assert result.tool_calls == 0
+    assert result.tool_counts == 0
     assert not any(m.role == "tool" for m in result.messages)
 
 
 @pytest.mark.parametrize(
-    "base, resource, expected",
+    "api_format, base, resource, expected",
     [
         (
-            "https://example.invalid",
-            "/chat/completions",
-            "https://example.invalid/v1/chat/completions",
-        ),
-        (
+            "openai",
             "https://example.invalid/v1",
-            "/chat/completions",
+            "chat/completions",
             "https://example.invalid/v1/chat/completions",
         ),
         (
-            "https://example.invalid/v1/chat/completions",
-            "/chat/completions",
-            "https://example.invalid/v1/chat/completions",
+            "openai",
+            "https://example.invalid/vendor/v1",
+            "chat/completions",
+            "https://example.invalid/vendor/v1/chat/completions",
         ),
-        ("https://example.invalid", "/messages", "https://example.invalid/v1/messages"),
-        ("https://example.invalid/v1", "/messages", "https://example.invalid/v1/messages"),
         (
-            "https://example.invalid/v1/messages/",
-            "/messages",
+            "anthropic",
+            "https://example.invalid",
+            "v1/messages",
             "https://example.invalid/v1/messages",
+        ),
+        (
+            "anthropic",
+            "https://example.invalid/vendor",
+            "v1/messages",
+            "https://example.invalid/vendor/v1/messages",
         ),
     ],
 )
-def test_base_or_full_endpoint_is_resolved_once(base, resource, expected):
-    api_format = "openai" if resource == "/chat/completions" else "anthropic"
+def test_explicit_sdk_base_url_is_used_without_guessing(api_format, base, resource, expected):
+    """按现有约定显式配置 SDK 基址；不再测试已移除的完整接口地址自动修正。"""
     model = ModelClient(api_format=api_format, model="test", api_key="test-only", base_url=base)
-    sdk_path = "chat/completions" if api_format == "openai" else "v1/messages"
-    assert str(model.client.base_url.join(sdk_path)) == expected
-    model.client.close()
+    try:
+        assert str(model.client.base_url.join(resource)) == expected
+    finally:
+        model.client.close()
 
 
-def test_format_mismatch_is_configuration_error():
+def test_unknown_format_is_configuration_error():
+    """协议必须显式指定，未知格式在创建客户端时立即拒绝。"""
     with pytest.raises(ValueError, match="REPOHARNESS_API_FORMAT"):
         ModelClient(
-            api_format="openai",
-            api_key="test-only",
-            model="test",
-            base_url="https://example.invalid/v1/messages",
+            api_format="auto", api_key="test-only", model="test", base_url="https://example.invalid"
         )

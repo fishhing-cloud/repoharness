@@ -8,7 +8,7 @@ import pytest
 
 from repoharness import app
 from repoharness.contracts import ModelResponse, ToolCall
-from repoharness.models.fake import ScriptedModel
+from tests.fakes import ScriptedModel
 
 
 @pytest.fixture(autouse=True)
