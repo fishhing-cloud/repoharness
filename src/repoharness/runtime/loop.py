@@ -53,7 +53,7 @@ class AgentRuntime:
                 final_text=text,
                 error=error,
                 rounds=rounds,
-                tool_calls=tool_count,
+                tool_counts=tool_count,
                 messages=conversation.snapshot(),
                 usages=usages,
             )

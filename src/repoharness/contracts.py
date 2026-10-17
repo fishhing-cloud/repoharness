@@ -66,7 +66,7 @@ class RunResult(Contract):
     status: RunStatus
     final_text: str = ""
     rounds: int = 0
-    tool_calls: int = 0
+    tool_counts: int = 0
     messages: list[Message] = Field(default_factory=list)
     usages: list[TokenUsage] = Field(default_factory=list)
     error: str | None = None
