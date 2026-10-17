@@ -84,3 +84,35 @@ def test_definitions_are_not_shared_mutable_state(tmp_path):
 def test_invalid_workspace_is_rejected(tmp_path):
     with pytest.raises(ValueError):
         ReadFileTool(Path(tmp_path / "missing"))
+
+
+def test_schema_is_built_once_at_registration(tmp_path, monkeypatch):
+    from repoharness.tools.read_file import ReadFileArgs
+
+    calls = []
+    original = ReadFileArgs.model_json_schema
+
+    def schema(*args, **kwargs):
+        calls.append(None)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ReadFileArgs, "model_json_schema", schema)
+    registry = ToolRegistry([ReadFileTool(tmp_path)])
+    registry.definitions()
+    registry.definitions()
+    assert len(calls) == 1
+    # The caller still receives an independent snapshot of definitions.
+    registry.definitions()[0].parameters.clear()
+    assert "properties" in registry.definitions()[0].parameters
+
+
+def test_tool_execution_reads_current_file_instead_of_caching_old_result(tmp_path):
+    path = tmp_path / "source.py"
+    path.write_text("before", encoding="utf-8")
+    registry = ToolRegistry([ReadFileTool(tmp_path)])
+    arguments = '{"path":"source.py"}'
+    first = registry.execute(ToolCall(id="first", name="read_file", arguments=arguments))
+    path.write_text("after", encoding="utf-8")
+    second = registry.execute(ToolCall(id="second", name="read_file", arguments=arguments))
+    assert first.ok and first.output == "before"
+    assert second.ok and second.output == "after"

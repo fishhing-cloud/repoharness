@@ -1,5 +1,6 @@
 """In-memory conversation context shared across user turns."""
 
+from copy import deepcopy
 from typing import Sequence
 
 from repoharness.contracts import Message, ModelResponse, ToolResult
@@ -23,6 +24,7 @@ class Conversation:
                 role="assistant",
                 content=response.content,
                 tool_calls=[call.model_copy(deep=True) for call in response.tool_calls],
+                provider_metadata=deepcopy(response.provider_metadata),
             )
         )
 

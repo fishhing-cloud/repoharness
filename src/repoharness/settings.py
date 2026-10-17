@@ -61,7 +61,3 @@ def load_settings(project_dir: Path) -> Settings:
         max_tool_calls=limits.max_tool_calls,
         api_format=cast(ApiFormat, api_format),
     )
-
-if __name__ == '__main__':
-    project_dir = (Path.cwd()).resolve()
-    load_settings(project_dir)

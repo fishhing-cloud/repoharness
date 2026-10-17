@@ -12,17 +12,20 @@ from repoharness.tools.base import Tool
 class ToolRegistry:
     def __init__(self, tools: Iterable[Tool] = ()) -> None:
         self._tools: dict[str, Tool] = {}
+        self._definitions: list[ToolDefinition] = []
         for tool in tools:
             self.register(tool)
 
     def register(self, tool: Tool) -> None:
-        name = tool.definition.name
+        definition = tool.definition.model_copy(deep=True)
+        name = definition.name
         if name in self._tools:
             raise ValueError(f"Duplicate tool registration: {name}")
         self._tools[name] = tool
+        self._definitions.append(definition)
 
     def definitions(self) -> list[ToolDefinition]:
-        return [tool.definition.model_copy(deep=True) for tool in self._tools.values()]
+        return [definition.model_copy(deep=True) for definition in self._definitions]
 
     def execute(self, call: ToolCall) -> ToolResult:
         tool = self._tools.get(call.name)

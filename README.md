@@ -4,7 +4,7 @@
 
 ## 怎么用
 
-1. 打开项目根目录的 **.env**，填写 DASHSCOPE_API_KEY。默认模型为 qwen-plus。
+1. 打开项目根目录的 **.env**，填写 REPOHARNESS_API_KEY。默认模型为 qwen-plus。
 2. 在 IDE 中选择 **repo** Conda 环境作为 Python 解释器。
 3. 直接运行 **main.py**，在程序里输入任务。
 
@@ -43,3 +43,9 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 目前工具只读；文件编辑、执行测试、上下文压缩、PR Review 专用输出和持久化恢复会在后续模块中增加。
 
 测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。
+
+## 模型协议
+
+.env 中必须显式填写 REPOHARNESS_API_FORMAT=openai 或 anthropic。密钥使用 REPOHARNESS_API_KEY，模型和地址由你所用服务决定。仍然直接运行 main.py；详见 [模型协议与 Loop 的对应关系](docs/model-protocols.md)。
+
+实际大模型调用集中在 src/repoharness/models/base.py 的具体类 ModelClient.complete() 中。app 直接创建这个类，格式转换辅助函数不发送请求。

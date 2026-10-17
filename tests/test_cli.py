@@ -15,6 +15,8 @@ from repoharness.models.fake import ScriptedModel
 def clean_settings(monkeypatch):
     for name in (
         "DASHSCOPE_API_KEY",
+        "REPOHARNESS_API_KEY",
+        "REPOHARNESS_API_FORMAT",
         "REPOHARNESS_MODEL",
         "REPOHARNESS_BASE_URL",
         "REPOHARNESS_WORKSPACE",
@@ -25,14 +27,17 @@ def clean_settings(monkeypatch):
 
 
 def configured_project(tmp_path):
-    (tmp_path / ".env").write_text("DASHSCOPE_API_KEY=test-only\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "REPOHARNESS_API_KEY=test-only\nREPOHARNESS_API_FORMAT=openai\nREPOHARNESS_MODEL=test-model\nREPOHARNESS_BASE_URL=https://example.invalid/v1\n",
+        encoding="utf-8",
+    )
     (tmp_path / "sample.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
     return tmp_path
 
 
 def use_scripted_model(monkeypatch, responses):
     model = ScriptedModel(responses)
-    monkeypatch.setattr(app, "CompatibleModel", lambda **kwargs: model)
+    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: model)
     return model
 
 
@@ -91,10 +96,11 @@ def test_blank_line_and_exit_do_not_call_model(tmp_path, monkeypatch):
 
 
 def test_missing_key_explains_config_file_without_network(tmp_path, capsys):
+    (tmp_path / ".env").write_text("REPOHARNESS_API_FORMAT=openai\n", encoding="utf-8")
     assert app.main(tmp_path) == 2
     output = capsys.readouterr().out
     assert ".env" in output
-    assert "DASHSCOPE_API_KEY" in output
+    assert "REPOHARNESS_API_KEY" in output
 
 
 def test_root_main_passes_its_own_directory_without_arguments(monkeypatch):
@@ -116,3 +122,26 @@ def test_eof_exits_cleanly(tmp_path, monkeypatch):
 
     monkeypatch.setattr("builtins.input", end)
     assert app.main(project) == 0
+
+
+def test_app_passes_explicit_format_to_single_model_client(tmp_path, monkeypatch):
+    configured_project(tmp_path)
+    (tmp_path / ".env").write_text(
+        "REPOHARNESS_API_KEY=test-only\nREPOHARNESS_API_FORMAT=anthropic\n"
+        "REPOHARNESS_MODEL=test-claude\nREPOHARNESS_BASE_URL=https://api.anthropic.com/v1\n",
+        encoding="utf-8",
+    )
+    model = ScriptedModel([ModelResponse(content="native format selected")])
+    selected = []
+
+    def native_model(**kwargs):
+        selected.append(kwargs)
+        return model
+
+    monkeypatch.setattr(app, "ModelClient", native_model)
+    feed_input(monkeypatch, ["hello", "exit"])
+    assert app.main(tmp_path) == 0
+    assert selected[0]["api_format"] == "anthropic"
+    assert selected[0]["model"] == "test-claude"
+    assert selected[0]["base_url"] == "https://api.anthropic.com/v1"
+    assert len(model.requests) == 1

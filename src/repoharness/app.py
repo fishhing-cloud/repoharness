@@ -4,7 +4,7 @@ from pathlib import Path
 
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import RuntimeConfig, ToolCall, ToolResult
-from repoharness.models.base import ModelClient
+from repoharness.models.model_client import ModelClient
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.settings import Settings, load_settings
 from repoharness.tools.list_files import ListFilesTool

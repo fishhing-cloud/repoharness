@@ -21,6 +21,7 @@ class Message(Contract):
     content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
+    provider_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class ToolDefinition(Contract):
@@ -41,6 +42,8 @@ class ModelResponse(Contract):
     finish_reason: str = "stop"
     usage: TokenUsage = Field(default_factory=TokenUsage)
     model: str | None = None
+    # Opaque provider state, e.g. Anthropic signed content blocks for the next request.
+    provider_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class ToolResult(Contract):

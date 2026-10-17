@@ -1,11 +1,11 @@
-import json
-from urllib.error import HTTPError
 
+import httpx2 as httpx
+import openai
 import pytest
 
 from repoharness.contracts import Message, ToolCall, ToolDefinition
-from repoharness.models.base import ModelError
-from repoharness.models.compatible import CompatibleModel, decode_response, encode_message
+from repoharness.models.model_client import ModelClient, ModelError
+from repoharness.models.openai_message_adapter import decode_response, encode_message
 
 
 def test_wire_format_keeps_native_tool_call_ids():
@@ -59,93 +59,63 @@ def test_malformed_provider_payload_raises_model_error(payload):
         decode_response(payload)
 
 
-def test_actual_http_payload_uses_chat_completions_contract(monkeypatch):
-    captured = {}
+def new_model(**options):
+    return ModelClient(
+        api_format="openai",
+        model="test-model",
+        base_url="https://example.invalid/v1",
+        **options,
+    )
 
-    class FakeHTTPResponse:
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *args):
-            return None
-
-        def read(self):
-            return json.dumps(
-                {
-                    "model": "test",
-                    "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
-                }
-            ).encode()
-
-    def fake_urlopen(request, timeout):
-        captured["url"] = request.full_url
-        captured["payload"] = json.loads(request.data)
-        captured["timeout"] = timeout
-        return FakeHTTPResponse()
-
-    monkeypatch.setattr("repoharness.models.compatible.urlopen", fake_urlopen)
-    model = CompatibleModel(api_key="test-only", base_url="https://example.invalid/v1")
-    response = model.complete(
+def test_official_sdk_create_receives_messages_and_tools(sdk_call):
+    calls = sdk_call(
+        "openai",
+        [{"model": "test", "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}],
+    )
+    result = new_model(api_key="test-only").complete(
         [Message(role="user", content="hello")],
         [ToolDefinition(name="example", description="test", parameters={"type": "object"})],
     )
-    assert response.content == "ok"
-    assert captured["url"] == "https://example.invalid/v1/chat/completions"
-    assert captured["payload"]["stream"] is False
-    assert captured["payload"]["tools"][0]["type"] == "function"
-    assert captured["payload"]["tools"][0]["function"]["name"] == "example"
+    assert result.content == "ok"
+    assert calls[0]["stream"] is False
+    assert calls[0]["messages"] == [{"role": "user", "content": "hello"}]
+    assert calls[0]["tools"][0]["function"]["name"] == "example"
+    assert calls[0]["max_tokens"] == 4096
 
 
-def test_http_error_does_not_expose_credentials(monkeypatch):
-    def fail(request, timeout):
-        raise HTTPError(request.full_url, 401, "secret-test-key", None, None)
-
-    monkeypatch.setattr("repoharness.models.compatible.urlopen", fail)
-    model = CompatibleModel(api_key="secret-test-key")
+def test_sdk_status_error_does_not_expose_credentials(sdk_call):
+    request = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+    error = openai.AuthenticationError(
+        "secret-test-key",
+        response=httpx.Response(401, request=request),
+        body={"error": "secret-test-key"},
+    )
+    sdk_call("openai", [error])
     with pytest.raises(ModelError) as raised:
-        model.complete([Message(role="user", content="hello")], [])
+        new_model(api_key="secret-test-key").complete([Message(role="user", content="hi")], [])
     assert "401" in str(raised.value)
     assert "secret-test-key" not in str(raised.value)
 
 
-def test_empty_key_fails_before_network():
-    with pytest.raises(ValueError, match="DASHSCOPE_API_KEY"):
-        CompatibleModel(api_key="")
+@pytest.mark.parametrize("error_type", [openai.APIConnectionError, openai.APITimeoutError])
+def test_sdk_connection_errors_become_model_errors(sdk_call, error_type):
+    error = error_type(request=httpx.Request("POST", "https://example.invalid"))
+    sdk_call("openai", [error])
+    with pytest.raises(ModelError, match="timed out"):
+        new_model(api_key="test-only").complete([Message(role="user", content="hi")], [])
+
+
+def test_empty_key_fails_before_sdk_request():
+    with pytest.raises(ValueError, match="REPOHARNESS_API_KEY"):
+        new_model(api_key="")
 
 
 def test_usage_is_not_a_character_estimate():
-    response = decode_response(
+    result = decode_response(
         {
             "choices": [{"finish_reason": "stop", "message": {"content": "a" * 500}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 2},
         }
     )
-    assert response.usage.output_tokens == 2
-
-
-def test_timeout_is_a_model_error(monkeypatch):
-    def fail(request, timeout):
-        raise TimeoutError
-
-    monkeypatch.setattr("repoharness.models.compatible.urlopen", fail)
-    with pytest.raises(ModelError, match="timed out"):
-        CompatibleModel(api_key="test-only").complete([Message(role="user", content="hello")], [])
-
-
-@pytest.mark.parametrize("body", [b"not-json", b"[]", b"\xff"])
-def test_invalid_wire_body_is_a_model_error(monkeypatch, body):
-    class BadResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def read(self):
-            return body
-
-    monkeypatch.setattr(
-        "repoharness.models.compatible.urlopen", lambda request, timeout: BadResponse()
-    )
-    with pytest.raises(ModelError):
-        CompatibleModel(api_key="test-only").complete([Message(role="user", content="hello")], [])
+    assert result.usage.output_tokens == 2

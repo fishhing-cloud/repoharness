@@ -11,7 +11,7 @@ from repoharness.contracts import (
     ToolCall,
     ToolResult,
 )
-from repoharness.models.base import ModelClient, ModelError
+from repoharness.models.model_client import ModelClient, ModelError
 from repoharness.tools.base import ToolExecutor
 
 

@@ -5,10 +5,10 @@ from copy import deepcopy
 from typing import Sequence
 
 from repoharness.contracts import Message, ModelResponse, ToolDefinition
-from repoharness.models.base import ModelError
+from repoharness.models.model_client import ModelClient, ModelError
 
 
-class ScriptedModel:
+class ScriptedModel(ModelClient):
     def __init__(self, responses: Sequence[ModelResponse]) -> None:
         self._responses = deque(response.model_copy(deep=True) for response in responses)
         self.requests: list[tuple[list[Message], list[ToolDefinition]]] = []
