@@ -11,7 +11,6 @@ from repoharness.contracts import RuntimeConfig
 
 ApiFormat = Literal["openai", "anthropic"]
 
-
 @dataclass(frozen=True)
 class Settings:
     api_key: str = field(repr=False)
