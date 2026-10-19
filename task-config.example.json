@@ -1,0 +1,10 @@
+{
+  "image": "repoharness-tests:py312",
+  "editable_patterns": ["*.txt"],
+  "tests": {
+    "unit": {
+      "argv": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],
+      "timeout_seconds": 30
+    }
+  }
+}

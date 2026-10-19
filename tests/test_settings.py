@@ -14,6 +14,11 @@ def clean_settings(monkeypatch):
         "REPOHARNESS_WORKSPACE",
         "REPOHARNESS_MAX_ROUNDS",
         "REPOHARNESS_MAX_TOOL_CALLS",
+        "REPOHARNESS_TASK_MODE",
+        "REPOHARNESS_RUNS_DIR",
+        "REPOHARNESS_TASK_CONFIG",
+        "REPOHARNESS_DOCKER_BACKEND",
+        "REPOHARNESS_WSL_DISTRO",
     ):
         monkeypatch.delenv(name, raising=False)
 

@@ -10,6 +10,7 @@ from repoharness.tools.base import ToolError
 
 IGNORED_DIRS = {
     ".git",
+    ".repoharness",
     ".idea",
     ".venv",
     "venv",

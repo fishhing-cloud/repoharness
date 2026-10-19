@@ -1,6 +1,7 @@
 """Read configuration once, away from runtime and tool code."""
 
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -11,8 +12,11 @@ from repoharness.contracts import RuntimeConfig
 
 ApiFormat = Literal["openai", "anthropic"]
 
+
 @dataclass(frozen=True)
 class Settings:
+    """保存模型设置与任务边界；密钥不参与 repr，目标仓库与运行副本分开配置。"""
+
     api_key: str = field(repr=False)
     workspace: Path
     api_format: ApiFormat
@@ -20,12 +24,19 @@ class Settings:
     base_url: str
     max_rounds: int = 32
     max_tool_calls: int = 64
+    task_mode: Literal["review", "fix"] = "review"
+    runs_dir: Path | None = None
+    task_config_path: Path | None = None
+    docker_backend: Literal["auto", "native", "wsl"] = "auto"
+    wsl_distro: str = "Ubuntu"
 
 
 def load_settings(project_dir: Path) -> Settings:
+    """加载 .env 与进程覆盖，提前校验模式和运行目录，真实密钥只留在宿主内存。"""
     values = dotenv_values(project_dir / ".env")
 
     def get(name: str, default: str = "") -> str:
+        """读取显式进程设置，其次使用本项目配置和给定默认值。"""
         return os.getenv(name) or values.get(name) or default
 
     api_format = get("REPOHARNESS_API_FORMAT").strip().lower()
@@ -51,6 +62,21 @@ def load_settings(project_dir: Path) -> Settings:
     base_url = get("REPOHARNESS_BASE_URL").strip()
     if not base_url:
         raise ValueError("请在 .env 中显式填写 REPOHARNESS_BASE_URL。")
+    mode = get("REPOHARNESS_TASK_MODE", "review").strip().lower()
+    if mode not in {"review", "fix"}:
+        raise ValueError("REPOHARNESS_TASK_MODE 必须是 review 或 fix")
+    backend = get("REPOHARNESS_DOCKER_BACKEND", "auto").strip().lower()
+    if backend not in {"auto", "native", "wsl"}:
+        raise ValueError("REPOHARNESS_DOCKER_BACKEND 必须是 auto、native 或 wsl")
+    runs_dir = Path(
+        get("REPOHARNESS_RUNS_DIR", str(Path(tempfile.gettempdir()) / "repoharness-runs"))
+    ).expanduser()
+    if not runs_dir.is_absolute():
+        runs_dir = project_dir / runs_dir
+    config_value = get("REPOHARNESS_TASK_CONFIG").strip()
+    config_path = Path(config_value).expanduser() if config_value else None
+    if config_path is not None and not config_path.is_absolute():
+        config_path = project_dir / config_path
     return Settings(
         api_key=api_key,
         workspace=workspace,
@@ -59,4 +85,9 @@ def load_settings(project_dir: Path) -> Settings:
         max_rounds=limits.max_rounds,
         max_tool_calls=limits.max_tool_calls,
         api_format=cast(ApiFormat, api_format),
+        task_mode=cast(Literal["review", "fix"], mode),
+        runs_dir=runs_dir.resolve(),
+        task_config_path=config_path.resolve() if config_path else None,
+        docker_backend=cast(Literal["auto", "native", "wsl"], backend),
+        wsl_distro=get("REPOHARNESS_WSL_DISTRO", "Ubuntu"),
     )

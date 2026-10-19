@@ -15,7 +15,7 @@ from repoharness.tools.workspace import (
     match_pattern,
     resolve_path,
     validate_pattern,
-    validate_workspace
+    validate_workspace,
 )
 
 

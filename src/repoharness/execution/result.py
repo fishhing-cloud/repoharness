@@ -1,0 +1,22 @@
+"""保存测试过程证据；退出成功只表示配置命令成功，不等于缺陷已正确修复。"""
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ExecutionResult(BaseModel):
+    """关联测试入口、容器状态、输出与执行时的工作区版本。"""
+
+    entry: str
+    ok: bool = False
+    exit_code: int | None = None
+    error_type: str | None = None
+    output: str = ""
+    output_truncated: bool = False
+    timed_out: bool = False
+    workspace_version: str
+    image_id: str | None = None
+    container_id: str | None = None
+    isolation: dict[str, Any] = Field(default_factory=dict)
+    report_path: str = ""

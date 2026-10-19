@@ -27,13 +27,13 @@
 
 ## 读代码的推荐顺序
 
-1. tools/registry.py 的 execute：参数 JSON → invoke → ToolResult。
+1. tools/registry.py 的 execute：before_tool → invoke → after_tool → ToolResult（第三天已将检查集中到 permissions/policy.py）。
 2. tools/read_file.py 的 ReadFileArgs、invoke：参数约束、范围读取和续读。
 3. tools/find_files.py 与 search_text.py：文件定位、有限扫描和翻页。
 4. tools/workspace.py：共享路径检查和遍历边界。
 5. 最后回到 runtime/loop.py，找到 observations 与 conversation.append_results()。
 
-新增或修改的生产工具类、函数和接口均有中文用途说明。base.py 的 ToolError 是工具主动报告预期失败的异常；分发器负责把它变成 ToolResult，不让异常直接打断主循环。
+新增或修改的生产工具类、函数和接口均有中文用途说明。base.py 的 ToolError 是工具主动报告预期失败的异常；分发器调用 after_tool 将它变成 ToolResult，不让异常直接打断主循环。
 
 ## 一次失败怎样回到模型
 

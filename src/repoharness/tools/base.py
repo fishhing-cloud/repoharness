@@ -6,7 +6,7 @@ from repoharness.contracts import ToolCall, ToolDefinition, ToolResult
 
 
 class ToolError(Exception):
-    """携带稳定错误类型和纠正建议，供分发器转换为失败观察结果。"""
+    """工具内部抛出的预期失败，由 after_tool 转换为 ToolResult，不作为返回值。"""
 
     def __init__(self, error_type: str, message: str) -> None:
         """保存对模型可见的错误说明，不包含底层异常或宿主敏感信息。"""
@@ -23,7 +23,7 @@ class Tool(Protocol):
         ...
 
     def invoke(self, arguments: dict[str, Any]) -> str:
-        """校验并执行一次调用；预期失败通过异常交给分发器处理。"""
+        """校验并执行一次调用；正常返回文本，预期失败抛异常交给 after_tool 转换。"""
         ...
 
 
@@ -35,5 +35,5 @@ class ToolExecutor(Protocol):
         ...
 
     def execute(self, call: ToolCall) -> ToolResult:
-        """按名称分发调用，将工具失败包装为可回传的结果。"""
+        """执行一次调用，成功与普通失败都只返回 ToolResult；用户中断继续向上传播。"""
         ...

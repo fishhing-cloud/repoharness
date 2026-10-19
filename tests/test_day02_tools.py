@@ -327,8 +327,8 @@ def test_parameter_failure_can_be_corrected_in_next_round(registry):
     assert "start_line" in feedback["output"]
 
 
-def test_application_registers_four_fixed_tools(repository, monkeypatch):
-    """实际装配入口包含四个工具，Runtime 无需为新增工具修改分发逻辑。"""
+def test_application_registers_fixed_tools(repository, monkeypatch):
+    """实际装配包含四个读取工具和第三天的编辑/测试工具，主循环保持不变。"""
     from repoharness.settings import Settings
 
     monkeypatch.setattr(app, "ModelClient", lambda **kwargs: ScriptedModel([]))
@@ -347,6 +347,8 @@ def test_application_registers_four_fixed_tools(repository, monkeypatch):
         "find_files",
         "search_text",
         "read_file",
+        "edit_file",
+        "run_tests",
     }
 
 

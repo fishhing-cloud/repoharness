@@ -39,8 +39,10 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 - 上下文：同一程序内连续多轮对话，保存完整消息历史和工具结果。
 - 模型：OpenAI-compatible 与 Anthropic 两种 SDK 格式；离线 ScriptedModel 仅放在 tests 中。
 - 基础保护：共享路径边界、具体参数反馈、文件失败分类、输出/扫描限额、轮数和工具调用上限。
+- 任务副本：每次启动复制目标仓库，原目录不作为 Agent 的写入目标。
+- 编辑与验证：Review/Fix 权限、唯一匹配 edit_file、固定入口的 Docker run_tests。
 
-目前工具只读；文件编辑、执行测试、上下文压缩、PR Review 专用输出和持久化恢复会在后续模块中增加。
+默认 review 模式只读；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。上下文压缩、PR Review 专用输出、Patch 导出和持久化恢复仍在后续计划中。
 
 测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。工具使用和源码阅读顺序见 [第二天说明](docs/day02-tools.md)，当前里程碑见 [执行计划](docs/project-plan.md)。
 
@@ -51,3 +53,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 实际大模型调用集中在 src/repoharness/models/model_client.py 的具体类 ModelClient.complete() 中。app 直接创建这个类，格式转换辅助函数不发送请求。
 
 第二天工程验收：四个只读工具、失败后的继续执行及真实仓库定位读取已验证；详见 [验收记录](docs/day02-validation.md)。
+
+第三天真实验收已完成：原仓库哈希保持不变，错误版本在容器中失败，修改任务副本后 7 个测试通过。仍直接运行 main.py；新增配置和代码阅读顺序见 [第三天说明](docs/day03-isolation.md)，实际结果见 [第三天验收](docs/day03-validation.md)。
+
+无需模型密钥的完整演示入口是 examples/day03_acceptance.py，可在 repo 解释器中直接运行。它使用真实 Docker，不会在服务缺失时退回宿主测试。公开 .env.example 仅保留占位符，真实 .env 不应作为测试容器输入。
