@@ -12,6 +12,7 @@ from repoharness.contracts import (
     ToolResult,
 )
 from repoharness.models.model_client import ModelClient, ModelError
+from repoharness.runtime.completion import CompletionValidator
 from repoharness.tools.base import ToolExecutor
 
 
@@ -24,12 +25,16 @@ class AgentRuntime:
         system_prompt: str,
         config: RuntimeConfig | None = None,
         on_tool_result: Callable[[ToolCall, ToolResult], None] | None = None,
+        completion_validator: CompletionValidator | None = None,
+        on_run_finished: Callable[[RunResult], None] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
         self.system_prompt = system_prompt
         self.config = config or RuntimeConfig()
         self.on_tool_result = on_tool_result
+        self.completion_validator = completion_validator
+        self.on_run_finished = on_run_finished
 
     def run(self, prompt: str, *, conversation: Conversation | None = None) -> RunResult:
         if not prompt.strip():
@@ -39,6 +44,7 @@ class AgentRuntime:
         conversation.append_user(prompt)
         rounds = 0
         tool_count = 0
+        completion_corrections = 0
         usages: list[TokenUsage] = []
         seen_ids = {call.id for message in conversation.snapshot() for call in message.tool_calls}
 
@@ -48,7 +54,7 @@ class AgentRuntime:
             text: str = "",
             error: str | None = None,
         ) -> RunResult:
-            return RunResult(
+            result = RunResult(
                 status=status,
                 final_text=text,
                 error=error,
@@ -57,6 +63,13 @@ class AgentRuntime:
                 messages=conversation.snapshot(),
                 usages=usages,
             )
+            if self.on_run_finished is not None:
+                try:
+                    self.on_run_finished(result)
+                except (OSError, ValueError):
+                    result.status = "artifact_error"
+                    result.error = "运行结果保存失败，请检查结果目录；已有操作可能已经完成。"
+            return result
 
         while rounds < self.config.max_rounds:
             rounds += 1
@@ -81,6 +94,20 @@ class AgentRuntime:
             if not response.tool_calls:
                 if not response.content or not response.content.strip():
                     return finish("model_incomplete", error="Model returned an empty final answer.")
+                if self.completion_validator is not None:
+                    # 任务自己定义完成条件，(review模式下不能模型说完事就完事),Loop 只负责有限反馈；修正仍计入总模型轮数。
+                    try:
+                        feedback = self.completion_validator.validate_completion(
+                            conversation.snapshot()
+                        )
+                    except KeyboardInterrupt:
+                        return finish("interrupted")
+                    if feedback is not None:
+                        if completion_corrections >= self.config.max_completion_corrections:
+                            return finish("validation_failed", error=feedback)
+                        completion_corrections += 1
+                        conversation.append_user("完成校验未通过：" + feedback)
+                        continue
                 return finish("completed", text=response.content)
 
             # Append every observation before the next model request.

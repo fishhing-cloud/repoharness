@@ -14,6 +14,7 @@ from repoharness.tools.workspace import match_pattern, resolve_path, validate_pa
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
 READ_TOOLS = {"list_files", "find_files", "read_file", "search_text"}
+REVIEW_TOOLS = {"get_review_diff", "read_review_file", "submit_findings"}
 PROTECTED = (
     "tests/*",
     "**/tests/*",
@@ -31,9 +32,7 @@ PROTECTED = (
 class ToolPolicy:
     """提供通用前后 Hook；没有任务权限策略时，仍检查调用并统一处理错误。"""
 
-    def before_tool(
-        self, call: ToolCall, tools: Mapping[str, Tool]
-    ) -> tuple[Tool, dict[str, Any]]:
+    def before_tool(self, call: ToolCall, tools: Mapping[str, Tool]) -> tuple[Tool, dict[str, Any]]:
         """确认工具存在并解析 JSON 对象，返回可以执行的工具和参数；失败则抛异常。"""
         tool = tools.get(call.name)
         if tool is None:
@@ -111,9 +110,7 @@ class PermissionPolicy(ToolPolicy):
     mode: Literal["review", "fix"]
     config: TaskConfig
 
-    def before_tool(
-        self, call: ToolCall, tools: Mapping[str, Tool]
-    ) -> tuple[Tool, dict[str, Any]]:
+    def before_tool(self, call: ToolCall, tools: Mapping[str, Tool]) -> tuple[Tool, dict[str, Any]]:
         """先检查工具和 JSON，再检查任务权限；通过后才允许 Registry 调用 invoke。"""
         tool, arguments = super().before_tool(call, tools)
         self.check_permission(call.name, arguments)
@@ -121,6 +118,10 @@ class PermissionPolicy(ToolPolicy):
 
     def check_permission(self, name: str, arguments: dict[str, Any]) -> None:
         """供 before_tool 统一检查任务权限；具体工具只负责参数和实际操作条件。"""
+        if name in REVIEW_TOOLS:
+            if self.mode != "review":
+                raise ToolError("permission_denied", "审查专用工具只允许在 Review 模式使用。")
+            return  # 路径侧别由绑定固定快照的审查工具检查，不能按 head 根目录解析 base。
         if name not in READ_TOOLS | {"edit_file", "run_tests"}:
             raise ToolError("permission_denied", "任务策略未授权该工具。")
         if name == "run_tests":

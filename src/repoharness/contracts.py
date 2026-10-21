@@ -55,10 +55,18 @@ class ToolResult(Contract):
 class RuntimeConfig(Contract):
     max_rounds: int = Field(default=32, gt=0)
     max_tool_calls: int = Field(default=64, gt=0)
+    max_completion_corrections: int = Field(default=2, ge=0, le=8)
 
 
 RunStatus = Literal[
-    "completed", "round_limit", "tool_limit", "model_error", "model_incomplete", "interrupted"
+    "completed",
+    "round_limit",
+    "tool_limit",
+    "model_error",
+    "model_incomplete",
+    "interrupted",
+    "validation_failed",
+    "artifact_error",
 ]
 
 

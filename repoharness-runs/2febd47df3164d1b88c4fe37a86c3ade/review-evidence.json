@@ -1,0 +1,22 @@
+[
+  {
+    "id": "ev_4581634e57774678ca54524cfc1da5b8",
+    "side": "base",
+    "path": "pricing/checkout.py",
+    "start_line": 1,
+    "end_line": 12,
+    "file_sha256": "2825f36b7fad1ba9de65974226f11cc1d6e6422f8ca771a83685bdc1c6d4fa05",
+    "snapshot_version": "fe97b23c0bf78c13d706544a9d99fd51bec7d454fdf6248be96bc563dfabe943",
+    "quote": "\"\"\"购物车金额统一以分表示，会员按配置百分比折扣。\"\"\"\n\nfrom pricing.policy import MEMBER_DISCOUNT_PERCENT\n\n\ndef total_cents(subtotal_cents: int, is_member: bool) -> int:\n    \"\"\"计算订单应付金额，负数输入拒绝处理。\"\"\"\n    if subtotal_cents < 0:\n        raise ValueError(\"subtotal_cents must be non-negative\")\n    if not is_member:\n        return subtotal_cents\n    return subtotal_cents * (100 - MEMBER_DISCOUNT_PERCENT) // 100"
+  },
+  {
+    "id": "ev_968ef122e1b63bf1784f595955c211e3",
+    "side": "head",
+    "path": "pricing/checkout.py",
+    "start_line": 1,
+    "end_line": 12,
+    "file_sha256": "3ecd6467f2a06892523bcfe5e2fa1b16189661e5a8781b04616a2d0da4f42b86",
+    "snapshot_version": "1dfcbcbb08137146e89a05d48d2832c58d84aab5fe382546c08f6c7f835bfa72",
+    "quote": "\"\"\"购物车金额统一以分表示，会员按配置百分比折扣。\"\"\"\n\nfrom pricing.policy import MEMBER_DISCOUNT_PERCENT\n\n\ndef total_cents(subtotal_cents: int, is_member: bool) -> int:\n    \"\"\"计算订单应付金额，负数输入拒绝处理。\"\"\"\n    if subtotal_cents < 0:\n        raise ValueError(\"subtotal_cents must be non-negative\")\n    if not is_member:\n        return subtotal_cents\n    return subtotal_cents - MEMBER_DISCOUNT_PERCENT"
+  }
+]

@@ -19,6 +19,8 @@ def clean_settings(monkeypatch):
         "REPOHARNESS_TASK_CONFIG",
         "REPOHARNESS_DOCKER_BACKEND",
         "REPOHARNESS_WSL_DISTRO",
+        "REPOHARNESS_REVIEW_CONFIG",
+        "REPOHARNESS_MAX_COMPLETION_CORRECTIONS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -93,4 +95,26 @@ def test_anthropic_settings_use_explicit_native_url(tmp_path):
 def test_missing_or_unknown_format_is_an_error_not_a_silent_default(tmp_path, api_format):
     configure(tmp_path, api_format=api_format, REPOHARNESS_API_KEY="test-only")
     with pytest.raises(ValueError, match="REPOHARNESS_API_FORMAT"):
+        load_settings(tmp_path)
+
+
+def test_review_input_path_is_relative_to_project(tmp_path):
+    """审查输入使用配置文件路径，不依赖 IDE 当前工作目录。"""
+    configure(
+        tmp_path,
+        REPOHARNESS_API_KEY="test-only",
+        REPOHARNESS_REVIEW_CONFIG="review-input.json",
+    )
+    assert load_settings(tmp_path).review_config_path == (tmp_path / "review-input.json").resolve()
+
+
+def test_review_config_cannot_be_enabled_for_fix(tmp_path):
+    """防止 Fix 模式与 Review 完成条件被错误装配。"""
+    configure(
+        tmp_path,
+        REPOHARNESS_API_KEY="test-only",
+        REPOHARNESS_REVIEW_CONFIG="review-input.json",
+        REPOHARNESS_TASK_MODE="fix",
+    )
+    with pytest.raises(ValueError, match="review"):
         load_settings(tmp_path)

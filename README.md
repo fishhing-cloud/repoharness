@@ -37,12 +37,12 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 
 - 工具：list_files、find_files、read_file、search_text；支持目录/搜索分页、行范围读取和长行续读。
 - 上下文：同一程序内连续多轮对话，保存完整消息历史和工具结果。
-- 模型：OpenAI-compatible 与 Anthropic 两种 SDK 格式；离线 ScriptedModel 仅放在 tests 中。
+- 模型：OpenAI-compatible 与 Anthropic 两种 SDK 格式；离线脚本模型仅用于测试与明确标注的演示。
 - 基础保护：共享路径边界、具体参数反馈、文件失败分类、输出/扫描限额、轮数和工具调用上限。
 - 任务副本：每次启动复制目标仓库，原目录不作为 Agent 的写入目标。
 - 编辑与验证：Review/Fix 权限、唯一匹配 edit_file、固定入口的 Docker run_tests。
 
-默认 review 模式只读；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。上下文压缩、PR Review 专用输出、Patch 导出和持久化恢复仍在后续计划中。
+默认 review 模式只读；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。固定版本 PR Review、代码证据与结构化报告已接入；上下文压缩、Patch 导出和持久化恢复仍在后续计划中。
 
 测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。工具使用和源码阅读顺序见 [第二天说明](docs/day02-tools.md)，当前里程碑见 [执行计划](docs/project-plan.md)。
 
@@ -57,3 +57,21 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 第三天真实验收已完成：原仓库哈希保持不变，错误版本在容器中失败，修改任务副本后 7 个测试通过。仍直接运行 main.py；新增配置和代码阅读顺序见 [第三天说明](docs/day03-isolation.md)，实际结果见 [第三天验收](docs/day03-validation.md)。
 
 无需模型密钥的完整演示入口是 examples/day03_acceptance.py，可在 repo 解释器中直接运行。它使用真实 Docker，不会在服务缺失时退回宿主测试。公开 .env.example 仅保留占位符，真实 .env 不应作为测试容器输入。
+
+## 第四天：固定版本代码审查
+
+保留直接运行 main.py 的用法。将 review.env.example 的任务设置合并到现有 .env，
+即可审查自带人工案例；模型配置保持原有设置。Review 输入为两个完整目录快照，
+按内容哈希固定版本，全程不操作 Git。
+
+新增 get_review_diff、read_review_file、submit_findings。模型提交结构化 finding，
+程序校验路径、版本、变更行与证据，再生成 JSON / Markdown 报告。
+共享 Loop 通过可选完成检查阻止未提交结果就提前结束，不包含 Review 业务逻辑。
+
+[第四天说明与阅读顺序](docs/day04-review.md) ·
+[验收记录](docs/day04-validation.md) ·
+[实际审查报告](artifacts/day04-review/report.md)
+
+无需模型密钥的演示入口是 examples/day04_demo.py：离线脚本模型驱动真实 Runtime 和工具，
+使用真实 Docker 验证 base 通过、head 回归失败。案例标记为 synthetic，
+只证明工程链路，不代表真实模型审查准确率。

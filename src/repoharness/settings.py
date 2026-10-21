@@ -29,6 +29,8 @@ class Settings:
     task_config_path: Path | None = None
     docker_backend: Literal["auto", "native", "wsl"] = "auto"
     wsl_distro: str = "Ubuntu"
+    review_config_path: Path | None = None
+    max_completion_corrections: int = 2
 
 
 def load_settings(project_dir: Path) -> Settings:
@@ -55,6 +57,7 @@ def load_settings(project_dir: Path) -> Settings:
     limits = RuntimeConfig(
         max_rounds=int(get("REPOHARNESS_MAX_ROUNDS", "32")),
         max_tool_calls=int(get("REPOHARNESS_MAX_TOOL_CALLS", "64")),
+        max_completion_corrections=int(get("REPOHARNESS_MAX_COMPLETION_CORRECTIONS", "2")),
     )
     model = get("REPOHARNESS_MODEL").strip()
     if not model:
@@ -77,6 +80,12 @@ def load_settings(project_dir: Path) -> Settings:
     config_path = Path(config_value).expanduser() if config_value else None
     if config_path is not None and not config_path.is_absolute():
         config_path = project_dir / config_path
+    review_value = get("REPOHARNESS_REVIEW_CONFIG").strip()
+    review_path = Path(review_value).expanduser() if review_value else None
+    if review_path is not None and not review_path.is_absolute():
+        review_path = project_dir / review_path
+    if review_path is not None and mode != "review":
+        raise ValueError("REPOHARNESS_REVIEW_CONFIG 只能用于 review 模式")
     return Settings(
         api_key=api_key,
         workspace=workspace,
@@ -90,4 +99,6 @@ def load_settings(project_dir: Path) -> Settings:
         task_config_path=config_path.resolve() if config_path else None,
         docker_backend=cast(Literal["auto", "native", "wsl"], backend),
         wsl_distro=get("REPOHARNESS_WSL_DISTRO", "Ubuntu"),
+        review_config_path=review_path.resolve() if review_path else None,
+        max_completion_corrections=limits.max_completion_corrections,
     )

@@ -1,0 +1,28 @@
+{
+  "input_kind": "directory_snapshots",
+  "title": "重构会员折扣计算",
+  "description": "简化会员结算实现，仍须保持会员八折、非会员原价及负数校验的行为。",
+  "source_kind": "synthetic",
+  "source_url": null,
+  "base": {
+    "label": "synthetic-base",
+    "version": "fe97b23c0bf78c13d706544a9d99fd51bec7d454fdf6248be96bc563dfabe943",
+    "source": "E:\\python_code\\repo_harness\\examples\\day04_review\\base",
+    "snapshot": "C:\\Users\\17861\\AppData\\Local\\Temp\\repoharness-day04-runs\\5cd9e4d8743a4125a9a358f4962c65f3\\review-base\\d6a96b825fdb41e79814f608cec2e061\\workspace"
+  },
+  "head": {
+    "label": "synthetic-head",
+    "version": "1dfcbcbb08137146e89a05d48d2832c58d84aab5fe382546c08f6c7f835bfa72",
+    "source": "E:\\python_code\\repo_harness\\examples\\day04_review\\head",
+    "snapshot": "C:\\Users\\17861\\AppData\\Local\\Temp\\repoharness-day04-runs\\5cd9e4d8743a4125a9a358f4962c65f3\\workspace"
+  },
+  "changed_files": [
+    {
+      "path": "pricing/checkout.py",
+      "status": "modified",
+      "base_changed_lines": 1,
+      "head_changed_lines": 1,
+      "limitation": null
+    }
+  ]
+}

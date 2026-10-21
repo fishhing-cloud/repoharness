@@ -1,0 +1,12 @@
+{"event": "tool_finished", "tool": "get_review_diff", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "get_review_diff", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "read_review_file", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "read_review_file", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "find_files", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "read_file", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "find_files", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "read_file", "ok": true, "error_type": null}
+{"event": "tool_finished", "tool": "run_tests", "ok": false, "error_type": "tests_failed"}
+{"event": "tool_finished", "tool": "submit_findings", "ok": false, "error_type": "invalid_arguments"}
+{"event": "tool_finished", "tool": "submit_findings", "ok": false, "error_type": "invalid_arguments"}
+{"event": "tool_finished", "tool": "submit_findings", "ok": true, "error_type": null}

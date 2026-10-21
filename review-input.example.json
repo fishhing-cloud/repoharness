@@ -1,0 +1,8 @@
+{
+  "title": "重构会员折扣计算",
+  "description": "简化会员结算实现，仍须保持会员八折、非会员原价及负数校验的行为。",
+  "base_path": "examples/day04_review/base",
+  "base_label": "synthetic-base",
+  "head_label": "synthetic-head",
+  "source_kind": "synthetic"
+}
