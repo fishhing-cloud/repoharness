@@ -1,13 +1,13 @@
-"""集中处理工具入口检查、结果转换，以及 Review/Fix 的任务权限与审计。"""
+"""集中处理工具入口检查、结果转换，以及 三种模式的任务权限与审计。"""
 
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import ValidationError
 
-from repoharness.contracts import ToolCall, ToolResult
+from repoharness.contracts import TaskMode, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.tools.base import Tool, ToolError
 from repoharness.tools.workspace import match_pattern, resolve_path, validate_pattern
@@ -104,10 +104,10 @@ class ToolPolicy:
 
 @dataclass(frozen=True)
 class PermissionPolicy(ToolPolicy):
-    """扩展通用 Hook：只授权任务副本，保护测试和配置，Review 禁止写入。"""
+    """扩展通用 Hook：只授权任务副本，保护测试和配置，普通模式只读。"""
 
     workspace: TaskWorkspace
-    mode: Literal["review", "fix"]
+    mode: TaskMode
     config: TaskConfig
 
     def before_tool(self, call: ToolCall, tools: Mapping[str, Tool]) -> tuple[Tool, dict[str, Any]]:
@@ -118,6 +118,8 @@ class PermissionPolicy(ToolPolicy):
 
     def check_permission(self, name: str, arguments: dict[str, Any]) -> None:
         """供 before_tool 统一检查任务权限；具体工具只负责参数和实际操作条件。"""
+        if self.mode == "normal" and name not in READ_TOOLS:
+            raise ToolError("permission_denied", "normal 模式只允许读取和搜索仓库文件。")
         if name in REVIEW_TOOLS:
             if self.mode != "review":
                 raise ToolError("permission_denied", "审查专用工具只允许在 Review 模式使用。")
@@ -131,7 +133,7 @@ class PermissionPolicy(ToolPolicy):
             return
         raw_path = arguments.get("path")
         if name == "edit_file" and self.mode != "fix":
-            raise ToolError("permission_denied", "Review 模式禁止编辑；Fix 也只能编辑任务副本。")
+            raise ToolError("permission_denied", "只有 Fix 模式可以编辑，且只能编辑任务副本。")
         if not isinstance(raw_path, str):
             return  # 参数的缺失或类型错误由工具自己的 Pydantic schema 给出反馈。
         path = resolve_path(self.workspace.path, raw_path)

@@ -5,7 +5,7 @@
 
 ## 直接使用已有模型
 
-保持现有模型配置，将 review.env.example 的任务设置合并到 .env；不要用它覆盖完整 .env。
+保持现有模型配置，在 .env 中设置 REPOHARNESS_TASK_MODE=review 和 REPOHARNESS_REVIEW_CONFIG=review-input.example.json；不要覆盖完整 .env。
 在 repo Conda 解释器中直接运行 main.py，输入“开始审查本次变更”即可。
 
 ```dotenv
@@ -100,7 +100,7 @@ app.build_runtime
 运行目录与工作区分开，包含：
 
 - review-input.json：两侧版本、来源与任务说明。
-- review-runtime-config.json：不含 API Key 的模型标识、协议、工具和预算配置。
+- run-config.json：不含 API Key 的模型标识、协议、工具和预算配置。
 - review-evidence.json：签发证据及原始代码。
 - findings.json：任务、状态、finding、证据、测试和限制。
 - report.md：由程序模板渲染的报告。
@@ -162,3 +162,5 @@ https://github.com/csy-csy123/pr-review-agent-council/blob/main/agents/review_ag
 
 借鉴结构化 finding、证据链、程序模板报告的思路；本次未复制其多 Agent 辩论、RAG 或 AI Judge，
 没有将其作者指标当作本项目结果。新代码分别放在 review、tools 和 runtime 接口模块中。
+
+公共结果与模式装配已抽出，最新行为见 [模式与公共工件](modes-and-artifacts.md)。

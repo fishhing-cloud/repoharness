@@ -2,31 +2,12 @@
 
 import html
 import json
-import os
 import re
-import tempfile
-from pathlib import Path
 from typing import Any
 
-
-def atomic_write(path: Path, content: str) -> None:
-    """在工件目录原子替换单个文件，避免异常中断留下半份 JSON 或 Markdown。"""
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, prefix=".review-", delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(content)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None and temporary.exists():
-            temporary.unlink()
-
-
-def write_json(path: Path, value: Any) -> None:
-    """序列化可审计的 JSON 数据，保留中文并使用原子文件替换。"""
-    atomic_write(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+# 保留原导入路径兼容已有演示，通用写入实现归 sessions 所有。
+from repoharness.sessions.artifacts import atomic_write as atomic_write
+from repoharness.sessions.artifacts import write_json as write_json
 
 
 def code_block(value: str) -> str:

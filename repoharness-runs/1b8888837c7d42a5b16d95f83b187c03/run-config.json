@@ -1,0 +1,18 @@
+{
+  "task_mode": "normal",
+  "model": "claude-sonnet-5",
+  "api_format": "anthropic",
+  "model_client_type": "ModelClient",
+  "runtime": {
+    "max_rounds": 32,
+    "max_tool_calls": 64,
+    "max_completion_corrections": 2
+  },
+  "tools": [
+    "list_files",
+    "find_files",
+    "read_file",
+    "search_text"
+  ],
+  "execution": null
+}

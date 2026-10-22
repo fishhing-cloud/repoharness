@@ -328,7 +328,7 @@ def test_parameter_failure_can_be_corrected_in_next_round(registry):
 
 
 def test_application_registers_fixed_tools(repository, monkeypatch):
-    """实际装配包含四个读取工具和第三天的编辑/测试工具，主循环保持不变。"""
+    """默认普通模式固定注册四个只读工具，编辑和测试由对应任务模式装配。"""
     from repoharness.settings import Settings
 
     monkeypatch.setattr(app, "ModelClient", lambda **kwargs: ScriptedModel([]))
@@ -347,8 +347,6 @@ def test_application_registers_fixed_tools(repository, monkeypatch):
         "find_files",
         "search_text",
         "read_file",
-        "edit_file",
-        "run_tests",
     }
 
 

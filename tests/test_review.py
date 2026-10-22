@@ -8,7 +8,7 @@ import pytest
 from repoharness.contracts import Message, ModelResponse, RuntimeConfig, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.permissions.policy import PermissionPolicy
-from repoharness.review.schemas import FindingSubmission
+from repoharness.review.schemas import SubmitFindingsArgs
 from repoharness.review.session import ReviewSession
 from repoharness.review.snapshot import prepare_review
 from repoharness.runtime.loop import AgentRuntime
@@ -279,7 +279,7 @@ def test_unchanged_input_allows_empty_review(tmp_path):
     )
     session = ReviewSession(prepare_review(config, create_workspace(source, tmp_path / "runs")))
     session.get_diff(None, 0, 20, 1000)
-    result = session.submit(FindingSubmission(summary="没有文件变更"))
+    result = session.submit(SubmitFindingsArgs(summary="没有文件变更"))
     assert result["accepted"] and result["finding_count"] == 0
 
 
@@ -317,7 +317,8 @@ def test_plain_final_text_cannot_finish_review_and_corrections_are_bounded(revie
     assert result.final_text == ""
     data = json.loads((review.run_dir / "findings.json").read_text(encoding="utf-8"))
     assert data["status"] == "validation_failed"
-    assert (review.run_dir / "run.json").is_file()
+    # 通用 run.json 的保存由公共记录器负责，端到端覆盖见 test_modes_and_artifacts。
+    assert (review.run_dir / "report.md").is_file()
 
 
 def test_completion_corrections_still_obey_global_round_budget(review, registry):

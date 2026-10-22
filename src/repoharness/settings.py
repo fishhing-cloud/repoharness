@@ -8,7 +8,7 @@ from typing import Literal, cast
 
 from dotenv import dotenv_values
 
-from repoharness.contracts import RuntimeConfig
+from repoharness.contracts import RuntimeConfig, TaskMode
 
 ApiFormat = Literal["openai", "anthropic"]
 
@@ -24,7 +24,7 @@ class Settings:
     base_url: str
     max_rounds: int = 32
     max_tool_calls: int = 64
-    task_mode: Literal["review", "fix"] = "review"
+    task_mode: TaskMode = "normal"
     runs_dir: Path | None = None
     task_config_path: Path | None = None
     docker_backend: Literal["auto", "native", "wsl"] = "auto"
@@ -65,9 +65,9 @@ def load_settings(project_dir: Path) -> Settings:
     base_url = get("REPOHARNESS_BASE_URL").strip()
     if not base_url:
         raise ValueError("请在 .env 中显式填写 REPOHARNESS_BASE_URL。")
-    mode = get("REPOHARNESS_TASK_MODE", "review").strip().lower()
-    if mode not in {"review", "fix"}:
-        raise ValueError("REPOHARNESS_TASK_MODE 必须是 review 或 fix")
+    mode = get("REPOHARNESS_TASK_MODE", "normal").strip().lower()
+    if mode not in {"normal", "review", "fix"}:
+        raise ValueError("REPOHARNESS_TASK_MODE 必须是 normal、review 或 fix")
     backend = get("REPOHARNESS_DOCKER_BACKEND", "auto").strip().lower()
     if backend not in {"auto", "native", "wsl"}:
         raise ValueError("REPOHARNESS_DOCKER_BACKEND 必须是 auto、native 或 wsl")
@@ -76,16 +76,17 @@ def load_settings(project_dir: Path) -> Settings:
     ).expanduser()
     if not runs_dir.is_absolute():
         runs_dir = project_dir / runs_dir
-    config_value = get("REPOHARNESS_TASK_CONFIG").strip()
+    # 普通查询不加载执行配置，允许保留 .env 中暂时不用的测试设置。
+    config_value = get("REPOHARNESS_TASK_CONFIG").strip() if mode != "normal" else ""
     config_path = Path(config_value).expanduser() if config_value else None
     if config_path is not None and not config_path.is_absolute():
         config_path = project_dir / config_path
-    review_value = get("REPOHARNESS_REVIEW_CONFIG").strip()
+    review_value = get("REPOHARNESS_REVIEW_CONFIG").strip() if mode == "review" else ""
     review_path = Path(review_value).expanduser() if review_value else None
     if review_path is not None and not review_path.is_absolute():
         review_path = project_dir / review_path
-    if review_path is not None and mode != "review":
-        raise ValueError("REPOHARNESS_REVIEW_CONFIG 只能用于 review 模式")
+    if mode == "review" and review_path is None:
+        raise ValueError("review 模式必须填写 REPOHARNESS_REVIEW_CONFIG。")
     return Settings(
         api_key=api_key,
         workspace=workspace,
@@ -94,7 +95,7 @@ def load_settings(project_dir: Path) -> Settings:
         max_rounds=limits.max_rounds,
         max_tool_calls=limits.max_tool_calls,
         api_format=cast(ApiFormat, api_format),
-        task_mode=cast(Literal["review", "fix"], mode),
+        task_mode=cast(TaskMode, mode),
         runs_dir=runs_dir.resolve(),
         task_config_path=config_path.resolve() if config_path else None,
         docker_backend=cast(Literal["auto", "native", "wsl"], backend),

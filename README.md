@@ -42,7 +42,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 - 任务副本：每次启动复制目标仓库，原目录不作为 Agent 的写入目标。
 - 编辑与验证：Review/Fix 权限、唯一匹配 edit_file、固定入口的 Docker run_tests。
 
-默认 review 模式只读；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。固定版本 PR Review、代码证据与结构化报告已接入；上下文压缩、Patch 导出和持久化恢复仍在后续计划中。
+默认 normal 模式用于只读查询与代码解释；review 用于固定版本审查；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。固定版本 PR Review、代码证据与结构化报告已接入；上下文压缩、Patch 导出和持久化恢复仍在后续计划中。
 
 测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。工具使用和源码阅读顺序见 [第二天说明](docs/day02-tools.md)，当前里程碑见 [执行计划](docs/project-plan.md)。
 
@@ -60,7 +60,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 
 ## 第四天：固定版本代码审查
 
-保留直接运行 main.py 的用法。将 review.env.example 的任务设置合并到现有 .env，
+保留直接运行 main.py 的用法。在现有 .env 中设置 REPOHARNESS_TASK_MODE=review、REPOHARNESS_REVIEW_CONFIG=review-input.example.json，并按需要配置任务仓库和测试入口，
 即可审查自带人工案例；模型配置保持原有设置。Review 输入为两个完整目录快照，
 按内容哈希固定版本，全程不操作 Git。
 
@@ -75,3 +75,25 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 无需模型密钥的演示入口是 examples/day04_demo.py：离线脚本模型驱动真实 Runtime 和工具，
 使用真实 Docker 验证 base 通过、head 回归失败。案例标记为 synthetic，
 只证明工程链路，不代表真实模型审查准确率。
+
+## 三种任务模式与公共结果
+
+仍然直接运行 main.py，通过 .env 中的 REPOHARNESS_TASK_MODE 选择能力：
+
+| 模式 | 用途 | 工具与完成方式 |
+|---|---|---|
+| normal（默认） | 查询文件、搜索、解释仓库 | 四个只读工具，直接自然语言回答 |
+| review | 固定 base/head 的代码审查 | 只读工具、diff、证据读取、finding 提交；需通过审查完成检查 |
+| fix | 修改获准的生产文件 | 只读工具、精确编辑、已配置的隔离测试；完整修复验证和 Patch 仍待实现 |
+
+normal 不读取审查输入或测试配置，也不构造 Docker 执行器。review 必须设置
+REPOHARNESS_REVIEW_CONFIG。normal/fix 会忽略留在 .env 中的审查配置，不会隐式切换模式。
+review/fix 仅在可信任务配置声明测试入口时提供 run_tests。
+
+所有模式在代码副本之外保存 run-config.json、events.jsonl、session.json、run.json、
+result.md 和 turns/逐轮结果。后续回答及 clear 不删除已完成轮次，result.md 累计展示各轮回答。
+Review 另有输入、证据、findings.json 和 report.md；normal/fix 不产生这些审查专用文件。
+配置快照使用明确的字段清单，不保存模型 API Key。运行日志含对话和工具内容，请按本地项目资料保管。
+过程快照用于排查问题，完整的 resume、自动重放与恢复仍在后续计划中。
+
+源码阅读顺序和目录含义见 [模式与公共工件](docs/modes-and-artifacts.md)。

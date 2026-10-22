@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import (
+    Message,
     RunResult,
     RunStatus,
     RuntimeConfig,
@@ -27,6 +28,7 @@ class AgentRuntime:
         on_tool_result: Callable[[ToolCall, ToolResult], None] | None = None,
         completion_validator: CompletionValidator | None = None,
         on_run_finished: Callable[[RunResult], None] | None = None,
+        on_checkpoint: Callable[[str, list[Message]], None] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -35,6 +37,7 @@ class AgentRuntime:
         self.on_tool_result = on_tool_result
         self.completion_validator = completion_validator
         self.on_run_finished = on_run_finished
+        self.on_checkpoint = on_checkpoint
 
     def run(self, prompt: str, *, conversation: Conversation | None = None) -> RunResult:
         if not prompt.strip():
@@ -71,6 +74,19 @@ class AgentRuntime:
                     result.error = "运行结果保存失败，请检查结果目录；已有操作可能已经完成。"
             return result
 
+        def checkpoint(phase: str) -> RunResult | None:
+            """通知外部记录器保存当前边界，保存失败时停止，避免继续执行未记录的操作。"""
+            if self.on_checkpoint is not None:
+                try:
+                    self.on_checkpoint(phase, conversation.snapshot())
+                except (OSError, ValueError):
+                    return finish("artifact_error", error="过程记录保存失败，请检查结果目录。")
+            return None
+
+        failure = checkpoint("turn_started")
+        if failure is not None:
+            return failure
+
         while rounds < self.config.max_rounds:
             rounds += 1
             try:
@@ -91,11 +107,15 @@ class AgentRuntime:
                 return finish("model_error", error="Model requested tools without any tool calls.")
 
             conversation.append_assistant(response)
+            failure = checkpoint("model_response")
+            if failure is not None:
+                return failure
             if not response.tool_calls:
                 if not response.content or not response.content.strip():
                     return finish("model_incomplete", error="Model returned an empty final answer.")
                 if self.completion_validator is not None:
-                    # 任务自己定义完成条件，(review模式下不能模型说完事就完事),Loop 只负责有限反馈；修正仍计入总模型轮数。
+                    # 任务自己定义完成条件，Review 不能仅靠模型声明结束。
+                    # Loop 只负责有限反馈，修正仍计入总模型轮数。
                     try:
                         feedback = self.completion_validator.validate_completion(
                             conversation.snapshot()
@@ -135,8 +155,16 @@ class AgentRuntime:
                 observations.append((call.id, result))
             conversation.append_results(observations)
             if self.on_tool_result is not None:
-                for call, (_, observation) in zip(response.tool_calls, observations, strict=True):
-                    self.on_tool_result(call, observation)
+                try:
+                    for call, (_, observation) in zip(
+                        response.tool_calls, observations, strict=True
+                    ):
+                        self.on_tool_result(call, observation)
+                except (OSError, ValueError):
+                    return finish("artifact_error", error="工具观察结果保存失败，请检查结果目录。")
+            failure = checkpoint("tools_finished")
+            if failure is not None:
+                return failure
             if stopped is not None:
                 return finish(stopped)
 

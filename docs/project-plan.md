@@ -75,3 +75,13 @@
 
 第四天使用独立 task-config.review.example.json，没有修改用户当前任务配置或真实 .env。
 详见 day04-review.md、day04-validation.md 和 artifacts/day04-review/。
+
+
+## 2026-10-22：任务模式与公共工件调整
+
+- [x] 通过 REPOHARNESS_TASK_MODE 显式区分 normal / review / fix，默认普通只读查询。
+- [x] 任务装配独立到 tasks，三种模式复用 Runtime；普通模式不加载审查或执行配置。
+- [x] 公共保存独立到 sessions，所有模式记录过程、最新结果和每轮历史。
+- [x] Review 业务工件与公共工件分开，不让普通查询触发 diff 或 finding 完成检查。
+- [ ] findings 字符串参数问题另行定位，本次不加入兼容解析或修改 Schema。
+- [ ] 完整 Fix、Patch 导出、自动恢复及正式效果评测继续保留在后续计划中。

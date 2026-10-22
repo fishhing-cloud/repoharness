@@ -52,6 +52,9 @@ class ToolResult(Contract):
     error_type: str | None = None
 
 
+TaskMode = Literal["normal", "review", "fix"]
+
+
 class RuntimeConfig(Contract):
     max_rounds: int = Field(default=32, gt=0)
     max_tool_calls: int = Field(default=64, gt=0)

@@ -104,17 +104,46 @@ def test_review_input_path_is_relative_to_project(tmp_path):
         tmp_path,
         REPOHARNESS_API_KEY="test-only",
         REPOHARNESS_REVIEW_CONFIG="review-input.json",
+        REPOHARNESS_TASK_MODE="review",
     )
     assert load_settings(tmp_path).review_config_path == (tmp_path / "review-input.json").resolve()
 
 
-def test_review_config_cannot_be_enabled_for_fix(tmp_path):
-    """防止 Fix 模式与 Review 完成条件被错误装配。"""
+@pytest.mark.parametrize("mode", ["normal", "fix"])
+def test_inactive_review_config_is_ignored(tmp_path, mode):
+    """保留 .env 中审查输入也不会在其他模式加载 Review。"""
     configure(
         tmp_path,
         REPOHARNESS_API_KEY="test-only",
-        REPOHARNESS_REVIEW_CONFIG="review-input.json",
-        REPOHARNESS_TASK_MODE="fix",
+        REPOHARNESS_REVIEW_CONFIG="missing-review-input.json",
+        REPOHARNESS_TASK_MODE=mode,
     )
-    with pytest.raises(ValueError, match="review"):
+    settings = load_settings(tmp_path)
+    assert settings.task_mode == mode
+    assert settings.review_config_path is None
+
+
+def test_default_mode_is_normal_and_unused_execution_config_is_ignored(tmp_path):
+    """未填写模式时默认只读查询，不要求旧测试配置存在。"""
+    configure(
+        tmp_path,
+        REPOHARNESS_API_KEY="test-only",
+        REPOHARNESS_TASK_CONFIG="missing-tests.json",
+    )
+    settings = load_settings(tmp_path)
+    assert settings.task_mode == "normal"
+    assert settings.task_config_path is None
+
+
+def test_review_mode_requires_explicit_input(tmp_path):
+    """明确选择审查却不提供输入时立即提示，不能降级成普通聊天。"""
+    configure(tmp_path, REPOHARNESS_API_KEY="test-only", REPOHARNESS_TASK_MODE="review")
+    with pytest.raises(ValueError, match="REPOHARNESS_REVIEW_CONFIG"):
+        load_settings(tmp_path)
+
+
+def test_unknown_task_mode_is_rejected(tmp_path):
+    """拼错模式不会悄悄选择某个任务。"""
+    configure(tmp_path, REPOHARNESS_API_KEY="test-only", REPOHARNESS_TASK_MODE="other")
+    with pytest.raises(ValueError, match="REPOHARNESS_TASK_MODE"):
         load_settings(tmp_path)

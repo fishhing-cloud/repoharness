@@ -5,6 +5,7 @@ import shutil
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from unittest.mock import patch
 
 from repoharness.app import build_runtime
 from repoharness.contracts import Message, ModelResponse, ToolCall, ToolDefinition
@@ -121,7 +122,9 @@ def run_demo(*, run_docker: bool = True, output_dir: Path | None = None) -> dict
         review_config_path=root / "review-input.example.json",
         runs_dir=Path(tempfile.gettempdir()) / "repoharness-day04-runs",
     )
-    runtime = build_runtime(settings, model_client=DemoReviewer(run_docker))
+    # 仅演示时替换模型构造器，应用接口、Loop 和工具都使用真实实现。
+    with patch("repoharness.app.ModelClient", return_value=DemoReviewer(run_docker)):
+        runtime = build_runtime(settings)
     review = runtime.completion_validator
     assert isinstance(review, ReviewSession)
     base_result = None
@@ -146,7 +149,9 @@ def run_demo(*, run_docker: bool = True, output_dir: Path | None = None) -> dict
     output = output_dir or root / "artifacts/day04-review"
     output.mkdir(parents=True, exist_ok=True)
     for name in (
-        "review-runtime-config.json",
+        "run-config.json",
+        "session.json",
+        "result.md",
         "review-input.json",
         "review-evidence.json",
         "findings.json",

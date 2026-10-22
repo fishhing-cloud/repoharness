@@ -9,10 +9,11 @@ from pydantic import ValidationError
 from repoharness.contracts import Message, RunResult, ToolCall, ToolResult
 from repoharness.execution.result import ExecutionResult
 from repoharness.review.evidence import EvidenceStore
-from repoharness.review.report import atomic_write, render_report, write_json
-from repoharness.review.schemas import CodeEvidence, SubmitFindingsArgs, ReviewSide
+from repoharness.review.report import render_report
+from repoharness.review.schemas import CodeEvidence, ReviewSide, SubmitFindingsArgs
 from repoharness.review.snapshot import ReviewSnapshot, relative_path
 from repoharness.review.validation import validate_findings
+from repoharness.sessions.artifacts import atomic_write, write_json
 from repoharness.tools.base import ToolError
 
 
@@ -192,7 +193,6 @@ class ReviewSession:
         atomic_write(self.run_dir / "report.md", render_report(data))
 
     def finish(self, result: RunResult) -> None:
-        """在共享 Runtime 结束时保存状态和原始消息，错误任务不会被标记为审查完成。"""
+        """只保存审查业务状态和报告；公共消息与运行结果交给 SessionRecorder。"""
         self.status = result.status
-        write_json(self.run_dir / "run.json", result.model_dump())
         self.save(result)
