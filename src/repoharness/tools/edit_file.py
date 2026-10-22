@@ -1,4 +1,4 @@
-"""精确编辑任务副本并记录版本；任务模式与文件权限由 Registry 的前置 Hook 检查。"""
+"""精确编辑任务副本并返回版本证据；任务模式与文件权限由 Registry 的前置 Hook 检查。"""
 
 import hashlib
 import json
@@ -88,6 +88,7 @@ class EditFileTool:
             "after_sha256": hashlib.sha256(changed).hexdigest(),
             "workspace_version": workspace.version(),
         }
+
         workspace.record(change)
         return json.dumps(change, ensure_ascii=False)
 

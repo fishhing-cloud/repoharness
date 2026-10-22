@@ -1,4 +1,4 @@
-"""集中处理工具入口检查、结果转换，以及 三种模式的任务权限与审计。"""
+"""集中处理工具入口检查、结果转换和三种模式的任务权限；运行事件由记录器保存。"""
 
 import json
 from collections.abc import Mapping
@@ -149,25 +149,3 @@ class PermissionPolicy(ToolPolicy):
                 match_pattern(relative, validate_pattern(p)) for p in self.config.editable_patterns
             ):
                 raise ToolError("permission_denied", "该文件不在本任务允许编辑的范围内。")
-
-    def after_tool(
-        self, call: ToolCall, *, output: str = "", error: Exception | None = None
-    ) -> ToolResult:
-        """先统一成功或失败结果，再审计；审计失败保留已有输出并提示核对副本。"""
-        result = super().after_tool(call, output=output, error=error)
-        try:
-            self.workspace.record(
-                {
-                    "event": "tool_finished",
-                    "tool": call.name,
-                    "ok": result.ok,
-                    "error_type": result.error_type,
-                }
-            )
-        except OSError:
-            return ToolResult(
-                ok=False,
-                error_type="audit_failed",
-                output=result.output + "\n审计写入失败；操作可能已经发生，请先核对副本。",
-            )
-        return result

@@ -170,7 +170,8 @@ def test_failed_tools_and_pairing_are_recorded_before_next_model_call(settings, 
         """在真实第二次请求入口检查磁盘上的过程记录，而不只检查最终结果。"""
         if len(model.requests) == 1:
             snapshot = json.loads((directory / "session.json").read_text(encoding="utf-8"))
-            assert snapshot["phase"] == "tools_finished" and snapshot["status"] == "running"
+            assert snapshot["phase"] == "round_started" and snapshot["status"] == "running"
+            assert snapshot["round"] == 2
             assert snapshot["messages"][-1]["tool_call_id"] == "missing"
         return complete(messages, tools)
 
@@ -268,3 +269,266 @@ def test_checkpoint_failure_stops_before_model_call_and_returns_artifact_error(
         json.loads((run_dir(runtime) / "run.json").read_text(encoding="utf-8"))["status"]
         == "artifact_error"
     )
+
+
+def test_each_tool_is_logged_before_the_next_tool_starts(settings, monkeypatch):
+    """第一项观察必须在第二项工具开始前落盘，且同一工具只记录一次观察。"""
+    runtime, _ = build(
+        monkeypatch,
+        settings,
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[
+                    ToolCall(id="first", name="read_file", arguments='{"path":"sample.py"}'),
+                    ToolCall(id="second", name="read_file", arguments='{"path":"sample.py"}'),
+                ],
+            ),
+            ModelResponse(content="已读取"),
+        ],
+    )
+    directory = run_dir(runtime)
+    execute = runtime.tools.execute
+
+    def inspect(call):
+        """在第二个工具真正执行前检查磁盘，不能用结束后的事件顺序冒充即时落盘。"""
+        if call.id == "second":
+            observations = [
+                item for item in events(directory) if item["event"] == "tool_observation"
+            ]
+            assert len(observations) == 1 and observations[0]["tool_call_id"] == "first"
+        return execute(call)
+
+    monkeypatch.setattr(runtime.tools, "execute", inspect)
+    assert runtime.run("连续读取两次").status == "completed"
+    records = events(directory)
+    assert not any(item["event"] == "tool_finished" for item in records)
+    observations = [item for item in records if item["event"] == "tool_observation"]
+    assert [item["tool_call_id"] for item in observations] == ["first", "second"]
+    assert all(item["arguments"] == {"path": "sample.py"} for item in observations)
+    assert all(item["round"] == 1 and item["turn"] == 1 for item in observations)
+
+
+def test_tool_recording_failure_stops_remaining_batch_and_preserves_results(settings, monkeypatch):
+    """观察保存失败后不执行剩余工具，仍保留已完成结果及每个调用的配对反馈。"""
+    runtime, model = build(
+        monkeypatch,
+        settings,
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[
+                    ToolCall(id="first", name="read_file", arguments='{"path":"sample.py"}'),
+                    ToolCall(id="second", name="read_file", arguments='{"path":"sample.py"}'),
+                ],
+            )
+        ],
+    )
+    workspace = runtime.tools.policy.workspace
+    original_record = type(workspace).record
+
+    def fail_observation(self, event):
+        """只模拟完整观察事件不可写，允许结束结果保存以核对真实执行状态。"""
+        if event.get("event") == "tool_observation":
+            raise OSError("private-host-detail")
+        original_record(self, event)
+
+    monkeypatch.setattr(type(workspace), "record", fail_observation)
+    result = runtime.run("连续读取")
+    assert result.status == "artifact_error" and result.tool_counts == 1
+    assert len(model.requests) == 1
+    assert [message.tool_call_id for message in result.messages[-2:]] == ["first", "second"]
+    assert json.loads(result.messages[-2].content)["ok"]
+    assert json.loads(result.messages[-1].content)["error_type"] == "artifact_error"
+    assert "private-host-detail" not in result.error
+
+
+def test_rounds_follow_model_calls_and_reset_for_new_user_turn(settings, monkeypatch):
+    """一次模型回复可调用多个工具；最终回答也计一轮，下个 turn 从 round 1 开始。"""
+    runtime, _ = build(
+        monkeypatch,
+        settings,
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[
+                    ToolCall(id="read", name="read_file", arguments='{"path":"sample.py"}')
+                ],
+            ),
+            ModelResponse(content="第一轮回答"),
+            ModelResponse(content="第二轮回答"),
+        ],
+    )
+    conversation = Conversation(runtime.system_prompt)
+    assert runtime.run("第一轮问题", conversation=conversation).rounds == 2
+    assert runtime.run("第二轮问题", conversation=conversation).rounds == 1
+    records = events(run_dir(runtime))
+    starts = [(item["turn"], item["round"]) for item in records if item["event"] == "round_started"]
+    assert starts == [(1, 1), (1, 2), (2, 1)]
+    assert all(item["run_id"] == run_dir(runtime).name for item in records)
+    assert all(item["task_mode"] == "normal" for item in records)
+    assert all("turn" in item and "round" in item for item in records)
+
+
+@pytest.mark.parametrize("mode", ["normal", "review", "fix"])
+def test_result_files_include_mode_and_identity_without_trimming_history(
+    settings, monkeypatch, mode
+):
+    """结果文件自带模式与轮次；本次不实施第 5 项，仍保存完整 Conversation 历史。"""
+    runtime, _ = build(
+        monkeypatch,
+        replace(settings, task_mode=mode, max_completion_corrections=0),
+        [ModelResponse(content="第一轮回答"), ModelResponse(content="第二轮回答")],
+    )
+    conversation = Conversation(runtime.system_prompt)
+    runtime.run("第一轮问题", conversation=conversation)
+    runtime.run("第二轮问题", conversation=conversation)
+    directory = run_dir(runtime)
+    for filename in ("run.json", "turns/0002.json"):
+        data = json.loads((directory / filename).read_text(encoding="utf-8"))
+        assert data["schema_version"] == 3
+        assert data["task_mode"] == mode and data["turn"] == 2
+        assert data["run_id"] == directory.name
+        assert any(message["content"] == "第一轮问题" for message in data["messages"])
+        assert any(message["content"] == "第二轮问题" for message in data["messages"])
+
+
+def test_file_edit_keeps_own_audit_and_generic_tool_observation(settings, monkeypatch):
+    """工具保存原始变更事实，通用观察保留轮次并包含同一份修改证据。"""
+    runtime, _ = build(
+        monkeypatch,
+        replace(settings, task_mode="fix"),
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[
+                    ToolCall(
+                        id="edit",
+                        name="edit_file",
+                        arguments=json.dumps(
+                            {"path": "sample.py", "old_text": "value = 2", "new_text": "value = 3"}
+                        ),
+                    )
+                ],
+            ),
+            ModelResponse(content="已修改副本"),
+        ],
+    )
+    assert runtime.run("修改数值").status == "completed"
+    records = events(run_dir(runtime))
+    edits = [item for item in records if item["event"] == "file_edited"]
+    assert len(edits) == 1 and edits[0]["before_sha256"] != edits[0]["after_sha256"]
+    assert "turn" not in edits[0] and "round" not in edits[0]
+    observations = [item for item in records if item["event"] == "tool_observation"]
+    assert len(observations) == 1 and observations[0]["tool_call_id"] == "edit"
+    assert observations[0]["turn"] == observations[0]["round"] == 1
+    assert observations[0]["task_mode"] == "fix"
+    assert observations[0]["result"]["output"] == edits[0]
+    assert not any(item["event"] == "tool_finished" for item in records)
+    assert runtime.tools.policy.workspace.original_unchanged()
+
+
+def test_all_log_files_export_argument_objects_without_changing_model_messages(
+    settings, monkeypatch
+):
+    """事件、过程快照和结果文件格式一致，传给模型的历史仍使用字符串参数。"""
+    raw = '{"path":"sample.py","line_numbers":true}'
+    runtime, model = build(
+        monkeypatch,
+        settings,
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[ToolCall(id="read", name="read_file", arguments=raw)],
+            ),
+            ModelResponse(content="已读取"),
+        ],
+    )
+    result = runtime.run("读取文件")
+    assert result.status == "completed"
+    directory = run_dir(runtime)
+    for filename in ("session.json", "run.json", "turns/0001.json"):
+        data = json.loads((directory / filename).read_text(encoding="utf-8"))
+        calls = [call for message in data["messages"] for call in message["tool_calls"]]
+        assert calls[0]["arguments"] == {"path": "sample.py", "line_numbers": True}
+    original_calls = [call for message in model.requests[1][0] for call in message.tool_calls]
+    assert original_calls[0].arguments == raw
+    assert (
+        next(message for message in result.messages if message.tool_calls).tool_calls[0].arguments
+        == raw
+    )
+
+
+def test_model_failure_has_a_round_even_without_a_response(settings, monkeypatch):
+    """请求失败时也记录真实 round，不能依赖 model_response 事件递增计数。"""
+    runtime, _ = build(monkeypatch, settings, [])
+    assert runtime.run("解释文件").status == "model_error"
+    records = events(run_dir(runtime))
+    assert any(item["event"] == "round_started" and item["round"] == 1 for item in records)
+    assert records[-1]["event"] == "turn_finished" and records[-1]["round"] == 1
+    assert records[-1]["rounds"] == 1
+
+
+@pytest.mark.parametrize(
+    "name, raw, expected",
+    [
+        ("read_file", "{broken", "invalid_arguments"),
+        ("read_file", '{"path":"../manifest.json"}', "permission_denied"),
+        ("read_file", '{"path":"missing.py"}', "file_not_found"),
+        ("not_a_tool", "{}", "unknown_tool"),
+    ],
+)
+def test_every_tool_failure_has_one_complete_observation(
+    settings, monkeypatch, name, raw, expected
+):
+    """输入、权限、执行和未知工具错误统一落盘，非法参数原文也不会丢失。"""
+    runtime, _ = build(
+        monkeypatch,
+        settings,
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[ToolCall(id="failed", name=name, arguments=raw)],
+            ),
+            ModelResponse(content="工具失败已记录"),
+        ],
+    )
+    assert runtime.run("处理失败调用").status == "completed"
+    records = events(run_dir(runtime))
+    observations = [item for item in records if item["event"] == "tool_observation"]
+    assert len(observations) == 1
+    assert observations[0]["tool_call_id"] == "failed"
+    assert observations[0]["turn"] == observations[0]["round"] == 1
+    assert observations[0]["result"]["error_type"] == expected
+    assert not observations[0]["result"]["ok"]
+    if expected == "invalid_arguments":
+        assert observations[0]["raw_arguments"] == raw
+        assert observations[0]["arguments_error"] == "invalid_json"
+    assert not any(item["event"] == "tool_finished" for item in records)
+
+
+def test_all_saved_tool_results_are_structured_and_runtime_messages_remain_strings(settings, monkeypatch):
+    """真实目录工具走完整 Loop，三个结果入口和事件都展开结果，运行时内容不变。"""
+    runtime, model = build(monkeypatch, settings, [
+        ModelResponse(finish_reason="tool_calls", tool_calls=[
+            ToolCall(id="list", name="list_files", arguments="{}")
+        ]), ModelResponse(content="已查看目录")
+    ])
+    result = runtime.run("查看目录")
+    assert result.status == "completed"
+    directory = run_dir(runtime)
+    observed = next(message for message in result.messages if message.role == "tool")
+    assert isinstance(observed.content, str)
+    raw = json.loads(observed.content)
+    expected = json.loads(raw["output"])
+    assert isinstance(raw["output"], str)
+    for filename in ("session.json", "run.json", "turns/0001.json"):
+        data = json.loads((directory / filename).read_text(encoding="utf-8"))
+        message = next(message for message in data["messages"] if message["role"] == "tool")
+        assert isinstance(message["content"], dict)
+        assert message["content"]["output"] == expected
+        assert isinstance(message["content"]["output"], dict)
+    observation = next(item for item in events(directory) if item["event"] == "tool_observation")
+    assert observation["result"]["output"] == expected
+    next_request = next(message for message in model.requests[1][0] if message.role == "tool")
+    assert next_request.content == observed.content

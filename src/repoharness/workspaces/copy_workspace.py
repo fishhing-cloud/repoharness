@@ -81,7 +81,7 @@ class TaskWorkspace:
         return file_manifest(self.source) == self.source_manifest
 
     def record(self, event: Mapping[str, object]) -> None:
-        """将变更或工具审计追加到副本之外，模型工具不能访问或改写。"""
+        """只负责把完整事件追加到文件，事件字段由记录器组装。"""
         with (self.run_dir / "events.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(event, ensure_ascii=False) + "\n")
 
@@ -123,5 +123,7 @@ def create_workspace(source: Path, runs_dir: Path) -> TaskWorkspace:
     return task
 
 
-if __name__ == '__main__':
-    create_workspace(Path("E:\\python_code\\learn_git"), Path("E:\\python_code\\repo_harness\\repoharness-runs"))
+if __name__ == "__main__":
+    create_workspace(
+        Path("E:\\python_code\\learn_git"), Path("E:\\python_code\\repo_harness\\repoharness-runs")
+    )

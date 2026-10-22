@@ -28,7 +28,7 @@ class AgentRuntime:
         on_tool_result: Callable[[ToolCall, ToolResult], None] | None = None,
         completion_validator: CompletionValidator | None = None,
         on_run_finished: Callable[[RunResult], None] | None = None,
-        on_checkpoint: Callable[[str, list[Message]], None] | None = None,
+        on_checkpoint: Callable[[str, list[Message], int], None] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -78,7 +78,7 @@ class AgentRuntime:
             """通知外部记录器保存当前边界，保存失败时停止，避免继续执行未记录的操作。"""
             if self.on_checkpoint is not None:
                 try:
-                    self.on_checkpoint(phase, conversation.snapshot())
+                    self.on_checkpoint(phase, conversation.snapshot(), rounds)
                 except (OSError, ValueError):
                     return finish("artifact_error", error="过程记录保存失败，请检查结果目录。")
             return None
@@ -89,6 +89,9 @@ class AgentRuntime:
 
         while rounds < self.config.max_rounds:
             rounds += 1
+            failure = checkpoint("round_started")
+            if failure is not None:
+                return failure
             try:
                 response = self.model.complete(conversation.snapshot(), self.tools.definitions())
             except ModelError as error:
@@ -153,15 +156,21 @@ class AgentRuntime:
                             ok=False, error_type="interrupted", output="Execution interrupted."
                         )
                 observations.append((call.id, result))
+                # 每个结果返回后立即通知记录器，不能等后续工具执行完才保存。
+                if self.on_tool_result is not None and stopped != "artifact_error":
+                    try:
+                        self.on_tool_result(call, result)
+                    except KeyboardInterrupt:
+                        stopped = "interrupted"
+                    except (OSError, ValueError):
+                        stopped = "artifact_error"
+            # 保存失败或取消时，剩余工具不执行，但仍补齐调用与结果配对。
             conversation.append_results(observations)
-            if self.on_tool_result is not None:
-                try:
-                    for call, (_, observation) in zip(
-                        response.tool_calls, observations, strict=True
-                    ):
-                        self.on_tool_result(call, observation)
-                except (OSError, ValueError):
-                    return finish("artifact_error", error="工具观察结果保存失败，请检查结果目录。")
+            if stopped == "artifact_error":
+                return finish(
+                    "artifact_error",
+                    error="工具观察结果保存失败；已有操作可能完成，请检查结果目录和副本。",
+                )
             failure = checkpoint("tools_finished")
             if failure is not None:
                 return failure

@@ -6,6 +6,11 @@ from typing import Any
 
 from repoharness.contracts import Message, RunResult, TaskMode, ToolCall, ToolResult
 from repoharness.sessions.artifacts import atomic_write, write_json
+from repoharness.sessions.serialization import (
+    export_arguments,
+    export_messages,
+    export_tool_result,
+)
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
 
@@ -20,6 +25,7 @@ class SessionRecorder:
         self.mode = mode
         self.run_dir = workspace.run_dir
         self.turn = 0
+        self.round = 0
         self._answers: dict[int, str] = {}
         (self.run_dir / "turns").mkdir(exist_ok=True)  # 初始化turn文件夹
         write_json(self.run_dir / "run-config.json", dict(configuration))  # 初始化一个run-config.json
@@ -27,13 +33,15 @@ class SessionRecorder:
         self._record("session_started")  # 记录发生历史, events.jsonl
 
     def _record(self, event: str, **details: Any) -> None:
-        """向公共事件日志追加时间、模式、轮次和事件关联字段。"""
+        """直接组装完整事件，模式和轮次只读取记录器自身状态，不向工作区同步。"""
         self.workspace.record(
             {
                 "event": event,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                "run_id": self.run_dir.name,
                 "task_mode": self.mode,
                 "turn": self.turn,
+                "round": self.round,
                 **details,
             }
         )
@@ -43,36 +51,47 @@ class SessionRecorder:
         write_json(
             self.run_dir / "session.json",
             {
-                "schema_version": 1,
+                "schema_version": 3,
+                "run_id": self.run_dir.name,
                 "task_mode": self.mode,
                 "turn": self.turn,
+                "round": self.round,
                 "status": status,
                 "phase": phase,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
-                "messages": [message.model_dump(mode="json") for message in messages],
+                "messages": export_messages(messages),
             },
         )
 
-    def checkpoint(self, phase: str, messages: Sequence[Message]) -> None:
-        """接收 Loop 的通用边界通知，持久化用户输入、模型回复及配对后的工具结果。"""
+    def checkpoint(self, phase: str, messages: Sequence[Message], round_number: int) -> None:
+        """接收 Loop 的真实 round；新用户输入增加 turn，每轮模型请求前更新 round。"""
         if phase == "turn_started":
             self.turn += 1
+        self.round = round_number
         self._save_session("running", phase, messages)
         self._record(phase, message_count=len(messages))
 
     def observe_tool(self, call: ToolCall, result: ToolResult) -> None:
-        """记录真实工具参数和观察结果，既保存成功也保存失败，不依赖 ReviewSession。"""
+        """统一记录所有工具的参数与结果，不解析某个工具的专有输出。"""
         self._record(
             "tool_observation",
             tool_call_id=call.id,
             tool=call.name,
-            arguments=call.arguments,
-            result=result.model_dump(mode="json"),
+            **export_arguments(call.arguments),
+            result=export_tool_result(result),
         )
 
     def finish(self, result: RunResult) -> None:
         """保存最新完整结果和独立逐轮快照，累计回答在 clear 之后仍然保留。"""
-        payload = result.model_dump(mode="json")
+        self.round = result.rounds
+        payload = result.model_dump(mode="json", exclude={"messages"})
+        payload.update(
+            schema_version=3,
+            run_id=self.run_dir.name,
+            task_mode=self.mode,
+            turn=self.turn,
+            messages=export_messages(result.messages),
+        )
         write_json(self.run_dir / "turns" / f"{self.turn:04d}.json", payload)
         write_json(self.run_dir / "run.json", payload)
         self._save_session(result.status, "turn_finished", result.messages)

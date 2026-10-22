@@ -91,7 +91,7 @@ def test_review_cannot_edit_through_registry(task):
 
 
 def test_fix_edit_records_hashes_and_keeps_original(task):
-    """成功编辑产生版本记录，写入只发生在副本，原文件和源配置保持不变。"""
+    """编辑工具独立保存文件变更证据，写入只发生在副本，原目录保持不变。"""
     rule = policy(task)
     registry = ToolRegistry([EditFileTool(task)], policy=rule)
     original_version = task.version()
@@ -103,12 +103,12 @@ def test_fix_edit_records_hashes_and_keeps_original(task):
     assert data["workspace_version"] == task.version()
     assert "return a / b" in (task.path / "app.py").read_text(encoding="utf-8")
     assert "return a * b" in (task.source / "app.py").read_text(encoding="utf-8")
-    events = [
+    assert data["event"] == "file_edited"
+    records = [
         json.loads(line)
         for line in (task.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    assert events[0]["event"] == "file_edited"
-    assert events[-1]["event"] == "tool_finished"
+    assert records == [data]  # 独立调用也保存变更事实，不依赖公共记录器。
     assert task.original_unchanged()
 
 
@@ -150,7 +150,9 @@ def test_zero_and_multiple_matches_never_write(task, content, old, expected):
     rule = policy(task)
     result = edit(
         ToolRegistry([EditFileTool(task)], policy=rule),
-        path="app.py", old_text=old, new_text="new",
+        path="app.py",
+        old_text=old,
+        new_text="new",
     )
     assert result.error_type == expected
     assert (task.path / "app.py").read_bytes() == content.encode()
@@ -174,7 +176,9 @@ def test_empty_old_text_is_rejected_by_schema(task):
     """空旧文本不能变成隐式追加或整文件覆盖。"""
     result = edit(
         ToolRegistry([EditFileTool(task)], policy=policy(task)),
-        path="app.py", old_text="", new_text="x",
+        path="app.py",
+        old_text="",
+        new_text="x",
     )
     assert result.error_type == "invalid_arguments"
 
@@ -187,8 +191,7 @@ def test_policy_protects_control_directory_from_read_tools(task):
         ToolCall(id="read", name="read_file", arguments=json.dumps({"path": "../manifest.json"}))
     )
     assert result.error_type == "permission_denied"
-    event = json.loads((task.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert event["ok"] is False and event["error_type"] == "permission_denied"
+    assert not (task.run_dir / "events.jsonl").exists()  # 公共记录由 Runtime 回调负责。
 
 
 def test_source_version_change_is_detected(task):
@@ -217,7 +220,9 @@ def test_custom_protected_patterns_are_added_to_mandatory_rules(task):
     rule = policy(task, protected_patterns=("app.py",))
     result = edit(
         ToolRegistry([EditFileTool(task)], policy=rule),
-        path="app.py", old_text="*", new_text="/",
+        path="app.py",
+        old_text="*",
+        new_text="/",
     )
     assert result.error_type == "permission_denied"
 

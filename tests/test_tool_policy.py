@@ -1,4 +1,4 @@
-"""验证 Hook 编排、统一结果类型和审计失败，不访问模型 API。"""
+"""验证 Hook 编排、统一结果类型和记录职责，不访问模型 API。"""
 
 import json
 
@@ -145,9 +145,7 @@ def test_tool_failures_are_normalized_once(error, expected):
 def test_keyboard_interrupt_is_not_swallowed():
     """用户中断保留给 Runtime 处理，不误报为工具执行失败。"""
     events = []
-    registry = ToolRegistry(
-        [ProbeTool(events, KeyboardInterrupt())], policy=ObservedPolicy(events)
-    )
+    registry = ToolRegistry([ProbeTool(events, KeyboardInterrupt())], policy=ObservedPolicy(events))
     with pytest.raises(KeyboardInterrupt):
         registry.execute(ToolCall(id="one", name="echo", arguments='{"value":"hello"}'))
     assert events == ["before", "invoke"]
@@ -171,29 +169,18 @@ def task(tmp_path):
         ('{"path":"app.py"}', None),
     ],
 )
-def test_task_policy_audits_both_early_rejection_and_execution(task, arguments, expected):
-    """输入拒绝、权限拒绝、执行失败与成功都只产生一条完成审计。"""
+def test_task_policy_only_converts_results_without_duplicate_audit(task, arguments, expected):
+    """权限 Hook 保留输入检查与错误转换，但不再生成精简的 tool_finished 日志。"""
     rule = PermissionPolicy(task, "review", TaskConfig())
     registry = ToolRegistry([ReadFileTool(task.path)], policy=rule)
     result = registry.execute(ToolCall(id="one", name="read_file", arguments=arguments))
     assert result.error_type == expected
-    events = [
-        json.loads(line)
-        for line in (task.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    assert events == [
-        {
-            "event": "tool_finished",
-            "tool": "read_file",
-            "ok": expected is None,
-            "error_type": expected,
-        }
-    ]
+    assert not (task.run_dir / "events.jsonl").exists()
 
 
 @pytest.mark.parametrize("deny", [False, True])
-def test_audit_failure_preserves_original_feedback(task, monkeypatch, deny):
-    """审计故障不能丢失已有输出或权限拒绝原因，也不能被当作工具成功。"""
+def test_policy_result_conversion_is_independent_of_event_storage(task, monkeypatch, deny):
+    """权限层不重复写事件，日志存储失败由 Runtime 的公共记录回调统一处理。"""
     rule = PermissionPolicy(task, "review", TaskConfig())
     registry = ToolRegistry([ReadFileTool(task.path)], policy=rule)
 
@@ -206,9 +193,9 @@ def test_audit_failure_preserves_original_feedback(task, monkeypatch, deny):
     result = registry.execute(
         ToolCall(id="one", name="read_file", arguments=json.dumps({"path": path}))
     )
-    assert not result.ok and result.error_type == "audit_failed"
+    assert result.ok == (not deny)
+    assert result.error_type == ("permission_denied" if deny else None)
     assert ("路径越界" if deny else "value = 1") in result.output
-    assert "操作可能已经发生" in result.output
     assert "private-value" not in result.output
 
 
