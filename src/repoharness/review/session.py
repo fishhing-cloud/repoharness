@@ -1,6 +1,5 @@
 """编排一次审查的证据、提交与报告，不负责模型请求或 Agent 主循环。"""
 
-import json
 from collections.abc import Sequence
 from typing import Any
 
@@ -121,13 +120,15 @@ class ReviewSession:
         if self.submission is not None and last_call is not None:
             for message in reversed(messages):
                 if message.role == "tool" and message.tool_call_id == last_call:
-                    try:
-                        result = ToolResult.model_validate_json(message.content or "")
-                        payload = json.loads(result.output) if result.ok else {}
-                        if result.ok and payload.get("submission_revision") == self.revision:
-                            return None
-                    except (ValidationError, ValueError, AttributeError):
-                        break
+                    result = message.content
+                    if (
+                        isinstance(result, ToolResult)
+                        and result.ok
+                        and isinstance(result.output, dict)
+                        and result.output.get("submission_revision") == self.revision
+                    ):
+                        return None
+                    break
         return (
             "尚未收到最近一次有效的 submit_findings。请读取固定 diff 和代码证据，"
             "修正工具反馈后提交；即使没有问题，也需要提交 findings=[] 和审查说明。"
@@ -139,7 +140,7 @@ class ReviewSession:
             self.tool_errors.append(result.error_type or "unknown_error")
         if call.name == "run_tests":
             try:
-                self.test_runs.append(ExecutionResult.model_validate_json(result.output))
+                self.test_runs.append(ExecutionResult.model_validate(result.output))
             except ValidationError:
                 pass  # 环境/参数/审计失败可能没有容器记录，不伪造测试执行成功。
 

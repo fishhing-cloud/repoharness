@@ -8,7 +8,7 @@ import pytest
 
 from repoharness import app
 from repoharness.context.conversation import Conversation
-from repoharness.contracts import ModelResponse, ToolCall
+from repoharness.contracts import ModelResponse, ToolCall, ToolResult
 from repoharness.permissions.policy import PermissionPolicy
 from repoharness.review.session import ReviewSession
 from repoharness.settings import Settings
@@ -28,6 +28,11 @@ def settings(tmp_path):
         json.dumps({"title": "数值调整", "description": "检查变更", "base_path": str(base)}),
         encoding="utf-8",
     )
+    fix_input = tmp_path / "fix-input.json"
+    fix_input.write_text(
+        json.dumps({"task_id": "sample-001", "title": "示例问题", "description": "核对数值行为。"}),
+        encoding="utf-8",
+    )
     return Settings(
         api_key="canary-api-key-must-not-be-written",
         workspace=head,
@@ -36,6 +41,7 @@ def settings(tmp_path):
         base_url="https://example.invalid",
         runs_dir=tmp_path / "runs",
         review_config_path=review,
+        fix_config_path=fix_input,
     )
 
 
@@ -111,6 +117,9 @@ def test_task_tools_follow_explicit_mode_and_configured_test_entries(
     assert ("edit_file" in names) == (mode == "fix")
     assert ("submit_findings" in names) == (mode == "review")
     assert isinstance(runtime.completion_validator, ReviewSession) == (mode == "review")
+    saved = json.loads((run_dir(runtime) / "run-config.json").read_text(encoding="utf-8"))
+    assert saved["execution"]["tests"]["unit"]["argv"] == ["python", "-m", "pytest"]
+    assert not (run_dir(runtime) / "task-config.json").exists()
 
 
 @pytest.mark.parametrize("mode", ["normal", "fix"])
@@ -118,25 +127,32 @@ def test_common_artifacts_preserve_multiple_turns_after_context_clear(settings, 
     """最新快照可替换，但逐轮记录和最终回答历史不能因下一轮或 clear 丢失。"""
     runtime, _ = build(
         monkeypatch,
-        replace(settings, task_mode=mode),
+        replace(settings, task_mode=mode, max_completion_corrections=0),
         [ModelResponse(content="第一轮回答"), ModelResponse(content="第二轮回答")],
     )
     directory = run_dir(runtime)
-    assert runtime.run("第一轮问题").status == "completed"
+    # 第五天起 Fix 必须提交并重新测试；此用例只检查停止时公共工件，不伪造修复完成。
+    expected = "completed" if mode == "normal" else "validation_failed"
+    assert runtime.run("第一轮问题").status == expected
     fresh = Conversation(runtime.system_prompt)
-    assert runtime.run("清空后的问题", conversation=fresh).status == "completed"
+    assert runtime.run("清空后的问题", conversation=fresh).status == expected
     assert (directory / "turns/0001.json").exists()
     assert (directory / "turns/0002.json").exists()
     first = json.loads((directory / "turns/0001.json").read_text(encoding="utf-8"))
     latest = json.loads((directory / "run.json").read_text(encoding="utf-8"))
-    assert first["final_text"] == "第一轮回答"
-    assert latest["final_text"] == "第二轮回答"
+    assert first["status"] == latest["status"] == expected
+    if mode == "normal":
+        assert first["final_text"] == "第一轮回答"
+        assert latest["final_text"] == "第二轮回答"
     assert [message["role"] for message in latest["messages"]] == ["system", "user", "assistant"]
     result = (directory / "result.md").read_text(encoding="utf-8")
-    assert "第一轮回答" in result and "第二轮回答" in result
+    if mode == "normal":
+        assert "第一轮回答" in result and "第二轮回答" in result
+    else:
+        assert "validation_failed" in result
     assert "审查结论" not in result
     snapshot = json.loads((directory / "session.json").read_text(encoding="utf-8"))
-    assert snapshot["turn"] == 2 and snapshot["status"] == "completed"
+    assert snapshot["turn"] == 2 and snapshot["status"] == expected
     assert snapshot["messages"] == latest["messages"]
     assert not (directory / "findings.json").exists()
     assert not (directory / "workspace/events.jsonl").exists()
@@ -338,8 +354,8 @@ def test_tool_recording_failure_stops_remaining_batch_and_preserves_results(sett
     assert result.status == "artifact_error" and result.tool_counts == 1
     assert len(model.requests) == 1
     assert [message.tool_call_id for message in result.messages[-2:]] == ["first", "second"]
-    assert json.loads(result.messages[-2].content)["ok"]
-    assert json.loads(result.messages[-1].content)["error_type"] == "artifact_error"
+    assert result.messages[-2].content.model_dump(mode="json")["ok"]
+    assert result.messages[-1].content.model_dump(mode="json")["error_type"] == "artifact_error"
     assert "private-host-detail" not in result.error
 
 
@@ -393,8 +409,8 @@ def test_result_files_include_mode_and_identity_without_trimming_history(
         assert any(message["content"] == "第二轮问题" for message in data["messages"])
 
 
-def test_file_edit_keeps_own_audit_and_generic_tool_observation(settings, monkeypatch):
-    """工具保存原始变更事实，通用观察保留轮次并包含同一份修改证据。"""
+def test_file_edit_keeps_only_generic_tool_observation(settings, monkeypatch):
+    """编辑证据只随通用观察记录一次，不再产生独立的 file_edited 事件。"""
     runtime, _ = build(
         monkeypatch,
         replace(settings, task_mode="fix"),
@@ -414,16 +430,18 @@ def test_file_edit_keeps_own_audit_and_generic_tool_observation(settings, monkey
             ModelResponse(content="已修改副本"),
         ],
     )
-    assert runtime.run("修改数值").status == "completed"
+    # 编辑完成仍保留审计；缺少 submit_fix 与可见测试时，不能声称修复任务完成。
+    assert runtime.run("修改数值").status == "model_error"
     records = events(run_dir(runtime))
-    edits = [item for item in records if item["event"] == "file_edited"]
-    assert len(edits) == 1 and edits[0]["before_sha256"] != edits[0]["after_sha256"]
-    assert "turn" not in edits[0] and "round" not in edits[0]
+    assert not any(item["event"] == "file_edited" for item in records)
     observations = [item for item in records if item["event"] == "tool_observation"]
     assert len(observations) == 1 and observations[0]["tool_call_id"] == "edit"
     assert observations[0]["turn"] == observations[0]["round"] == 1
     assert observations[0]["task_mode"] == "fix"
-    assert observations[0]["result"]["output"] == edits[0]
+    change = observations[0]["result"]["output"]
+    assert "event" not in change and change["path"] == "sample.py"
+    assert change["before_sha256"] != change["after_sha256"]
+    assert change["workspace_version"] == runtime.tools.policy.workspace.version()
     assert not any(item["event"] == "tool_finished" for item in records)
     assert runtime.tools.policy.workspace.original_unchanged()
 
@@ -507,8 +525,8 @@ def test_every_tool_failure_has_one_complete_observation(
     assert not any(item["event"] == "tool_finished" for item in records)
 
 
-def test_all_saved_tool_results_are_structured_and_runtime_messages_remain_strings(settings, monkeypatch):
-    """真实目录工具走完整 Loop，三个结果入口和事件都展开结果，运行时内容不变。"""
+def test_saved_and_runtime_tool_results_are_both_structured(settings, monkeypatch):
+    """真实目录工具经过 Loop，内存、快照和事件都保存对象，不靠反向解析修补。"""
     runtime, model = build(monkeypatch, settings, [
         ModelResponse(finish_reason="tool_calls", tool_calls=[
             ToolCall(id="list", name="list_files", arguments="{}")
@@ -518,10 +536,9 @@ def test_all_saved_tool_results_are_structured_and_runtime_messages_remain_strin
     assert result.status == "completed"
     directory = run_dir(runtime)
     observed = next(message for message in result.messages if message.role == "tool")
-    assert isinstance(observed.content, str)
-    raw = json.loads(observed.content)
-    expected = json.loads(raw["output"])
-    assert isinstance(raw["output"], str)
+    assert isinstance(observed.content, ToolResult)
+    expected = observed.content.output
+    assert isinstance(expected, dict)
     for filename in ("session.json", "run.json", "turns/0001.json"):
         data = json.loads((directory / filename).read_text(encoding="utf-8"))
         message = next(message for message in data["messages"] if message["role"] == "tool")

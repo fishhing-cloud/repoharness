@@ -114,8 +114,8 @@ def test_schema_failure_is_normalized_without_echoing_bad_value():
     )
     assert events == ["before", "invoke", "after"]
     assert result.error_type == "invalid_arguments"
-    assert json.loads(result.output)["issues"][0]["field"] == "value"
-    assert "private-value" not in result.output
+    assert result.output["issues"][0]["field"] == "value"
+    assert "private-value" not in json.dumps(result.output, ensure_ascii=False)
 
 
 @pytest.mark.parametrize(
@@ -139,7 +139,7 @@ def test_tool_failures_are_normalized_once(error, expected):
     assert events == ["before", "invoke", "after"]
     assert isinstance(result, ToolResult)
     assert not result.ok and result.error_type == expected
-    assert "private-value" not in result.output
+    assert "private-value" not in json.dumps(result.output, ensure_ascii=False)
 
 
 def test_keyboard_interrupt_is_not_swallowed():
@@ -196,7 +196,7 @@ def test_policy_result_conversion_is_independent_of_event_storage(task, monkeypa
     assert result.ok == (not deny)
     assert result.error_type == ("permission_denied" if deny else None)
     assert ("路径越界" if deny else "value = 1") in result.output
-    assert "private-value" not in result.output
+    assert "private-value" not in json.dumps(result.output, ensure_ascii=False)
 
 
 def test_edit_checks_task_permission_only_once(task, monkeypatch):

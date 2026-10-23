@@ -40,10 +40,15 @@ class RunTestsTool:
             parameters=RunTestsArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """校验入口后执行；测试失败和环境失败均以失败观察结果交回模型。"""
         args = RunTestsArgs.model_validate(arguments)
         result = self.runner.execute(args.entry)
+        output = result.model_dump(mode="json")
         if not result.ok:
-            raise ToolError(result.error_type or "tests_failed", result.model_dump_json())
-        return result.model_dump_json()
+            raise ToolError(
+                result.error_type or "tests_failed",
+                "测试未通过，请查看结构化执行结果。",
+                output=output,
+            )
+        return output

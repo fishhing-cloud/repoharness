@@ -115,10 +115,24 @@ class DockerTestRunner:
         if entry is None:
             raise ToolError("unknown_test_entry", "该测试入口未配置。")
         version = self.workspace.version()
-        result = ExecutionResult(entry=entry_name, workspace_version=version)
+        result = ExecutionResult(entry=entry_name, argv=list(entry.argv), workspace_version=version)
+        # 工件按任务内序号命名；容器仍使用全局唯一名称，避免不同任务冲突。
         name = "repoharness-" + uuid4().hex
-        report = self.workspace.run_dir / (name + ".json")
-        result.report_path = str(report)
+        number = 1
+        for previous in self.workspace.run_dir.glob("tested-*.json"):
+            suffix = previous.stem.removeprefix("tested-")
+            if suffix.isdecimal():
+                number = max(number, int(suffix) + 1)
+        while True:
+            report = self.workspace.run_dir / f"tested-{number:03d}.json"
+            result.report_path = str(report)
+            try:
+                # 独占创建，已有记录不会被覆盖；执行前即保存容器要读取的 argv。
+                with report.open("x", encoding="utf-8") as stream:
+                    stream.write(result.model_dump_json(indent=2))
+                break
+            except FileExistsError:
+                number += 1
         creation_attempted = False
         try:
             try:
@@ -135,9 +149,8 @@ class DockerTestRunner:
                 raise ToolError(
                     "image_unavailable", "测试镜像不存在，请先构建可信镜像；任务中不会联网拉取。"
                 ) from error
-            spec = self.workspace.run_dir / (name + "-spec.json")
-            spec.write_text(json.dumps({"argv": entry.argv}), encoding="utf-8")
-            args = self.create_arguments(name, result.image_id, self.cli.mount_path(spec))
+            # 同一份工件只读挂载为容器入口需要的 spec.json，不再另写 -spec 文件。
+            args = self.create_arguments(name, result.image_id, self.cli.mount_path(report))
             creation_attempted = True
             result.container_id = self.cli.run(args).stdout.strip()
             result.output, result.output_truncated, result.timed_out = self._attach(
@@ -196,5 +209,6 @@ class DockerTestRunner:
                         result.ok, result.error_type = False, "container_cleanup_failed"
                 except ToolError:
                     result.ok, result.error_type = False, "container_cleanup_failed"
+            # 完成容器清理后，在原工件中补齐结果；失败和取消也保留同一份记录。
             report.write_text(result.model_dump_json(indent=2), encoding="utf-8")
         return result

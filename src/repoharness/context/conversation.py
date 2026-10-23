@@ -29,7 +29,8 @@ class Conversation:
         )
 
     def append_results(self, results: Sequence[tuple[str, ToolResult]]) -> None:
+        """保存工具结果对象的独立副本，避免消息在进入模型或日志前被重复编码。"""
         self._messages.extend(
-            Message(role="tool", tool_call_id=call_id, content=result.model_dump_json())
+            Message(role="tool", tool_call_id=call_id, content=result.model_copy(deep=True))
             for call_id, result in results
         )

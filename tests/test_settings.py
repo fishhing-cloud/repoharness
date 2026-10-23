@@ -20,6 +20,7 @@ def clean_settings(monkeypatch):
         "REPOHARNESS_DOCKER_BACKEND",
         "REPOHARNESS_WSL_DISTRO",
         "REPOHARNESS_REVIEW_CONFIG",
+        "REPOHARNESS_FIX_CONFIG",
         "REPOHARNESS_MAX_COMPLETION_CORRECTIONS",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -116,6 +117,7 @@ def test_inactive_review_config_is_ignored(tmp_path, mode):
         tmp_path,
         REPOHARNESS_API_KEY="test-only",
         REPOHARNESS_REVIEW_CONFIG="missing-review-input.json",
+        REPOHARNESS_FIX_CONFIG="fix-input.json",
         REPOHARNESS_TASK_MODE=mode,
     )
     settings = load_settings(tmp_path)

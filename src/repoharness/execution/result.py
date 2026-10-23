@@ -6,9 +6,10 @@ from pydantic import BaseModel, Field
 
 
 class ExecutionResult(BaseModel):
-    """关联测试入口、容器状态、输出与执行时的工作区版本。"""
+    """关联测试入口、实际命令、容器状态、输出与执行时的工作区版本。"""
 
     entry: str
+    argv: list[str] = Field(default_factory=list)
     ok: bool = False
     exit_code: int | None = None
     error_type: str | None = None

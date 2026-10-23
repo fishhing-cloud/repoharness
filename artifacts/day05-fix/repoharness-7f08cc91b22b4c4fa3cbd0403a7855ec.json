@@ -1,0 +1,37 @@
+{
+  "entry": "unit",
+  "ok": false,
+  "exit_code": 1,
+  "error_type": "tests_failed",
+  "output": "test_discount_scales_with_subtotal (test_checkout.PricingTests.test_discount_scales_with_subtotal)\n不同金额应按比例变化，而不是固定减免。 ... FAIL\ntest_member_discount (test_checkout.PricingTests.test_member_discount)\n100 元按八折应为 80 元，不能只减 20 分。 ... FAIL\ntest_negative_subtotal (test_checkout.PricingTests.test_negative_subtotal)\n负数金额应被拒绝。 ... ok\ntest_non_member (test_checkout.PricingTests.test_non_member)\n非会员保持原价。 ... ok\n\n======================================================================\nFAIL: test_discount_scales_with_subtotal (test_checkout.PricingTests.test_discount_scales_with_subtotal)\n不同金额应按比例变化，而不是固定减免。\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/work/repo/tests/test_checkout.py\", line 17, in test_discount_scales_with_subtotal\n    self.assertEqual(total_cents(5000, True), 4000)\nAssertionError: 1000 != 4000\n\n======================================================================\nFAIL: test_member_discount (test_checkout.PricingTests.test_member_discount)\n100 元按八折应为 80 元，不能只减 20 分。\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/work/repo/tests/test_checkout.py\", line 13, in test_member_discount\n    self.assertEqual(total_cents(10000, True), 8000)\nAssertionError: 2000 != 8000\n\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nFAILED (failures=2)\n",
+  "output_truncated": false,
+  "timed_out": false,
+  "workspace_version": "e8b4ba6c57148abf1e8fd1446fa6b40a8ac417f31ce3ff07e78974c925d7493a",
+  "image_id": "sha256:22506962d6a5adc7a7b24e90f032739423eff697815b6ddfda2db3cfc388c893",
+  "container_id": "6beea2400ce6cf6344b79b86f7d11162d5f2f4563a37fa4fa88c07ec4d5a27a7",
+  "isolation": {
+    "NetworkMode": "none",
+    "ReadonlyRootfs": true,
+    "CapDrop": [
+      "ALL"
+    ],
+    "SecurityOpt": [
+      "no-new-privileges"
+    ],
+    "Memory": 536870912,
+    "NanoCpus": 1000000000,
+    "PidsLimit": 128,
+    "Privileged": false,
+    "mounts": [
+      {
+        "destination": "/input",
+        "writable": false
+      },
+      {
+        "destination": "/control/spec.json",
+        "writable": false
+      }
+    ]
+  },
+  "report_path": "C:\\Users\\17861\\AppData\\Local\\Temp\\repoharness-log-runtime-temp-20261022\\repoharness-day05-runs\\9a951a86f8c64d71b9f8b2f42331fbe8\\repoharness-7f08cc91b22b4c4fa3cbd0403a7855ec.json"
+}

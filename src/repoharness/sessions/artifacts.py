@@ -7,12 +7,17 @@ from pathlib import Path
 from typing import Any
 
 
-def atomic_write(path: Path, content: str) -> None:
+def atomic_write(path: Path, content: str, *, newline: str | None = None) -> None:
     """在目标目录写临时文件再原子替换，异常时清理本次创建的临时文件。"""
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, prefix=".repoharness-", delete=False
+            mode="w",
+            encoding="utf-8",
+            newline=newline,
+            dir=path.parent,
+            prefix=".repoharness-",
+            delete=False,
         ) as stream:
             temporary = Path(stream.name)
             stream.write(content)

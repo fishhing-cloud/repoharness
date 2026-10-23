@@ -39,9 +39,9 @@ class ReadReviewFileTool:
             parameters=ReadReviewFileArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """签发实际读取的代码证据，超限或版本变化时拒绝返回不准确引用。"""
         args = ReadReviewFileArgs.model_validate(arguments)
         return self.review.read_evidence(
             args.side, args.path, args.start_line, args.end_line
-        ).model_dump_json()
+        ).model_dump(mode="json")

@@ -20,7 +20,7 @@ def test_listing_discovers_files_without_exposing_env(tmp_path):
     (tmp_path / ".git").mkdir()
     result = execute(ListFilesTool(tmp_path), {})
     assert result.ok
-    entries = json.loads(result.output)["entries"]
+    entries = result.output["entries"]
     assert {entry["path"] for entry in entries} == {"source", "readme.md"}
 
 
@@ -31,7 +31,7 @@ def test_search_returns_file_and_line_but_skips_secrets_and_build_dirs(tmp_path)
     (tmp_path / "node_modules" / "ignored.txt").write_text("needle", encoding="utf-8")
     result = execute(SearchTextTool(tmp_path), {"query": "needle"})
     assert result.ok
-    assert json.loads(result.output)["matches"] == [
+    assert result.output["matches"] == [
         {"path": "sample.py", "line": 2, "text": "needle = 1"}
     ]
 
@@ -56,6 +56,6 @@ def test_secret_file_cannot_be_read_or_searched_explicitly(tmp_path):
 def test_search_limit_is_reported(tmp_path):
     (tmp_path / "sample.py").write_text("needle\nneedle\nneedle", encoding="utf-8")
     result = execute(SearchTextTool(tmp_path), {"query": "needle", "max_matches": 1})
-    payload = json.loads(result.output)
+    payload = result.output
     assert len(payload["matches"]) == 1
     assert payload["limit_reached"] is True

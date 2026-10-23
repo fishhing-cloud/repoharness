@@ -6,7 +6,14 @@ from typing import Any, Sequence
 
 from pydantic import ValidationError
 
-from repoharness.contracts import Message, ModelResponse, TokenUsage, ToolCall, ToolDefinition
+from repoharness.contracts import (
+    Message,
+    ModelResponse,
+    TokenUsage,
+    ToolCall,
+    ToolDefinition,
+    ToolResult,
+)
 from repoharness.models.errors import ModelError
 
 STOP_REASONS = {
@@ -24,7 +31,7 @@ def encode_messages(messages: Sequence[Message]) -> tuple[str, list[dict[str, An
     wire: list[dict[str, Any]] = []
     for message in messages:
         if message.role == "system":
-            if message.content:
+            if isinstance(message.content, str) and message.content:
                 system.append(message.content)
             continue
         role = "user" if message.role == "tool" else message.role
@@ -32,23 +39,22 @@ def encode_messages(messages: Sequence[Message]) -> tuple[str, list[dict[str, An
         if message.role == "tool":
             if not message.tool_call_id:
                 raise ModelError("Anthropic tool results require a tool_call_id.")
+            observation = message.content
             result: dict[str, Any] = {
                 "type": "tool_result",
                 "tool_use_id": message.tool_call_id,
-                "content": message.content or "",
+                "content": observation.model_dump_json()
+                if isinstance(observation, ToolResult)
+                else observation or "",
             }
-            try:
-                observation = json.loads(message.content or "")
-            except ValueError:
-                observation = None
-            if isinstance(observation, dict) and observation.get("ok") is False:
+            if isinstance(observation, ToolResult) and not observation.ok:
                 result["is_error"] = True
             blocks.append(result)
         elif message.role == "assistant" and "anthropic" in message.provider_metadata:
             # Preserve signed thinking blocks and original content order exactly.
             blocks = deepcopy(message.provider_metadata["anthropic"]["content"])
         else:
-            if message.content:
+            if isinstance(message.content, str) and message.content:
                 blocks.append({"type": "text", "text": message.content})
             for call in message.tool_calls:
                 try:

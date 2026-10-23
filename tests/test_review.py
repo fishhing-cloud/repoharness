@@ -71,7 +71,7 @@ def candidate(registry):
     """先读取 diff 与两侧代码，构造一个引用真实签发证据的候选问题。"""
     assert invoke(registry, "get_review_diff").ok
     assert invoke(registry, "get_review_diff", path="checkout.py").ok
-    record = json.loads(invoke(registry, "read_review_file", path="checkout.py").output)
+    record = invoke(registry, "read_review_file", path="checkout.py").output
     return {
         "summary": "发现折扣回归",
         "findings": [
@@ -121,10 +121,8 @@ def test_pending_report_does_not_mean_no_issues(review):
 
 def test_diff_lists_added_deleted_and_modified_files_with_pagination(registry):
     """分页不能丢失新增、删除和修改文件；每个 diff 绑定相同内容版本。"""
-    first = json.loads(invoke(registry, "get_review_diff", limit=1).output)
-    second = json.loads(
-        invoke(registry, "get_review_diff", offset=first["next_offset"], limit=50).output
-    )
+    first = invoke(registry, "get_review_diff", limit=1).output
+    second = invoke(registry, "get_review_diff", offset=first["next_offset"], limit=50).output
     entries = first["changed_files"] + second["changed_files"]
     assert {entry["status"] for entry in entries} == {"added", "deleted", "modified"}
     assert second["next_offset"] is None
@@ -139,7 +137,7 @@ def test_diff_character_pages_reconstruct_fixed_diff(review, registry):
             registry, "get_review_diff", path="checkout.py", offset=offset, max_chars=11
         )
         assert result.ok
-        data = json.loads(result.output)
+        data = result.output
         parts.append(data["diff"])
         if data["next_offset"] is None:
             break
@@ -159,7 +157,7 @@ def test_evidence_binds_exact_side_lines_and_file_version(review, registry, side
     first = invoke(registry, "read_review_file", side=side, path="checkout.py", start_line=5)
     second = invoke(registry, "read_review_file", side=side, path="checkout.py", start_line=5)
     assert first.ok and first.output == second.output
-    record = json.loads(first.output)
+    record = first.output
     assert needle in record["quote"]
     assert record["snapshot_version"] == review.snapshot.version(side)
     assert record["start_line"] == record["end_line"] == 5
@@ -228,9 +226,7 @@ def test_bad_findings_never_become_valid_reports(review, registry, mutation, exp
 def test_cross_side_evidence_cannot_support_head_location(registry):
     """base 证据不能冒充 head 的实际定位，关联代码可以引用但须另有主定位证据。"""
     payload = candidate(registry)
-    record = json.loads(
-        invoke(registry, "read_review_file", side="base", path="checkout.py").output
-    )
+    record = invoke(registry, "read_review_file", side="base", path="checkout.py").output
     payload["findings"][0]["evidence_ids"] = [record["id"]]
     assert submit(registry, payload).error_type == "evidence_location_mismatch"
 
@@ -291,12 +287,12 @@ def test_failed_resubmission_cannot_reuse_previous_success(review, registry):
     bad = ToolCall(id="bad", name="submit_findings")
     messages = [
         Message(role="assistant", tool_calls=[good]),
-        Message(role="tool", tool_call_id="good", content=accepted.model_dump_json()),
+        Message(role="tool", tool_call_id="good", content=accepted),
         Message(role="assistant", tool_calls=[bad]),
         Message(
             role="tool",
             tool_call_id="bad",
-            content=ToolResult(ok=False, error_type="unknown_evidence").model_dump_json(),
+            content=ToolResult(ok=False, error_type="unknown_evidence"),
         ),
     ]
     assert review.validate_completion(messages) is not None
@@ -377,7 +373,7 @@ def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path):
 def test_added_and_deleted_file_findings_use_the_correct_side(registry, side, path):
     """删除文件可以引用 base，新增文件可以引用 head，不能强制都按 head 路径解析。"""
     invoke(registry, "get_review_diff", path=path)
-    record = json.loads(invoke(registry, "read_review_file", side=side, path=path).output)
+    record = invoke(registry, "read_review_file", side=side, path=path).output
     result = invoke(
         registry,
         "submit_findings",

@@ -1,6 +1,5 @@
 """暴露当前审查任务的固定 diff，不允许模型传入任意版本或仓库。"""
 
-import json
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,10 +37,7 @@ class GetReviewDiffTool:
             parameters=GetReviewDiffArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """检查参数后读取固定 diff，错误继续由 Registry 后置 Hook 转为 ToolResult。"""
         args = GetReviewDiffArgs.model_validate(arguments)
-        return json.dumps(
-            self.review.get_diff(args.path, args.offset, args.limit, args.max_chars),
-            ensure_ascii=False,
-        )
+        return self.review.get_diff(args.path, args.offset, args.limit, args.max_chars)

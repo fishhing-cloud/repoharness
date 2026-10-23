@@ -4,12 +4,25 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from repoharness.contracts import Message, ModelResponse, TokenUsage, ToolCall, ToolDefinition
+from repoharness.contracts import (
+    Message,
+    ModelResponse,
+    TokenUsage,
+    ToolCall,
+    ToolDefinition,
+    ToolResult,
+)
 from repoharness.models.errors import ModelError
 
 
 def encode_message(message: Message) -> dict[str, Any]:
-    wire: dict[str, Any] = {"role": message.role, "content": message.content}
+    # 工具结果只在协议出口转换为文本，普通消息保持原文。
+    content = (
+        message.content.model_dump_json()
+        if isinstance(message.content, ToolResult)
+        else message.content
+    )
+    wire: dict[str, Any] = {"role": message.role, "content": content}
     if message.tool_calls:
         wire["tool_calls"] = [
             {

@@ -58,8 +58,8 @@ def test_native_tool_input_becomes_internal_json_arguments():
 
 
 def test_system_is_top_level_and_parallel_tool_results_share_one_user_message():
-    success = ToolResult(ok=True, output="source").model_dump_json()
-    failure = ToolResult(ok=False, error_type="unknown_tool").model_dump_json()
+    success = ToolResult(ok=True, output="source")
+    failure = ToolResult(ok=False, error_type="unknown_tool")
     system, wire = encode_messages(
         [
             Message(role="system", content="system"),
@@ -80,7 +80,7 @@ def test_system_is_top_level_and_parallel_tool_results_share_one_user_message():
     assert [m["role"] for m in wire] == ["user", "assistant", "user"]
     results = wire[-1]["content"]
     assert [block["tool_use_id"] for block in results] == ["a", "b"]
-    assert results[0]["content"] == success
+    assert results[0]["content"] == success.model_dump_json()
     assert results[1]["is_error"] is True
     assert wire[1]["content"][1]["input"] == {"path": "x"}
 

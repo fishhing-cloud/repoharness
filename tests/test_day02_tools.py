@@ -115,7 +115,7 @@ def test_read_parameter_errors_are_actionable(registry, arguments):
     """错误包含参数字段和 schema 原因，模型可以据此修正调用。"""
     result = execute(registry, "read_file", path="src/core.py", **arguments)
     assert result.error_type == "invalid_arguments"
-    details = json.loads(result.output)
+    details = result.output
     assert details["issues"]
     assert all("field" in issue and "type" in issue for issue in details["issues"])
 
@@ -163,7 +163,7 @@ def test_all_tools_share_workspace_and_private_file_boundary(registry, name, ext
     """四个工具拒绝越界与受保护配置，不把拒绝伪装成无匹配。"""
     result = execute(registry, name, path=path, **extra)
     assert result.error_type == "permission_denied"
-    assert "never-visible" not in result.output
+    assert "never-visible" not in json.dumps(result.output, ensure_ascii=False)
 
 
 def test_directory_pagination_is_complete_and_has_no_false_next_page(repository, registry):
@@ -173,7 +173,7 @@ def test_directory_pagination_is_complete_and_has_no_false_next_page(repository,
     while True:
         result = execute(registry, "list_files", max_entries=2, offset=offset)
         assert result.ok
-        payload = json.loads(result.output)
+        payload = result.output
         entries.extend(entry["path"] for entry in payload["entries"])
         if payload["next_offset"] is None:
             assert payload["limit_reached"] is False
@@ -182,18 +182,16 @@ def test_directory_pagination_is_complete_and_has_no_false_next_page(repository,
     assert entries == sorted(
         {"src", "entry.py", "README.md", "binary.bin", "legacy.txt", ".env.example"}
     )
-    assert json.loads(execute(registry, "list_files", offset=999).output)["entries"] == []
+    assert execute(registry, "list_files", offset=999).output["entries"] == []
 
 
 def test_find_files_pattern_and_pagination_include_root_files(registry):
     """**/*.py 同时包含根目录和子目录源码，并跳过工具缓存目录。"""
-    first = json.loads(execute(registry, "find_files", pattern="**/*.py", max_results=1).output)
+    first = execute(registry, "find_files", pattern="**/*.py", max_results=1).output
     assert first["next_offset"] == 1
-    second = json.loads(
-        execute(
+    second = execute(
             registry, "find_files", pattern="**/*.py", max_results=1, offset=first["next_offset"]
         ).output
-    )
     assert set(first["files"] + second["files"]) == {"entry.py", "src/core.py"}
     assert second["next_offset"] is None
     assert second["limit_reached"] is False
@@ -214,8 +212,7 @@ def test_invalid_patterns_return_parameter_feedback(registry, name, extra, patte
 
 def test_search_filters_case_and_continues_at_match_offset(registry):
     """按源码后缀忽略大小写搜索，翻页后仍保留准确文件和原始行号。"""
-    first = json.loads(
-        execute(
+    first = execute(
             registry,
             "search_text",
             query="TOTAL",
@@ -223,9 +220,7 @@ def test_search_filters_case_and_continues_at_match_offset(registry):
             pattern="*.py",
             max_matches=1,
         ).output
-    )
-    second = json.loads(
-        execute(
+    second = execute(
             registry,
             "search_text",
             query="TOTAL",
@@ -233,7 +228,6 @@ def test_search_filters_case_and_continues_at_match_offset(registry):
             pattern="*.py",
             offset=first["next_offset"],
         ).output
-    )
     assert first["limit_reason"] == "max_matches"
     matches = first["matches"] + second["matches"]
     assert {(item["path"], item["line"]) for item in matches} == {
@@ -246,7 +240,7 @@ def test_search_filters_case_and_continues_at_match_offset(registry):
 def test_search_reports_skipped_files_and_centers_long_snippets(repository, registry):
     """二进制和非 UTF-8 文件会被统计，长行末尾的匹配仍出现在代码片段中。"""
     (repository / "late.txt").write_text("x" * 2000 + "needle", encoding="utf-8")
-    payload = json.loads(execute(registry, "search_text", query="needle").output)
+    payload = execute(registry, "search_text", query="needle").output
     assert "needle" in payload["matches"][0]["text"]
     assert payload["skipped_files"]["not_text_file"] == 1
     assert payload["skipped_files"]["UnicodeDecodeError"] == 1
@@ -254,10 +248,10 @@ def test_search_reports_skipped_files_and_centers_long_snippets(repository, regi
 
 def test_scan_limit_and_no_match_are_distinct(registry):
     """扫描预算耗尽不等于仓库不存在目标，返回明确原因并要求缩小范围。"""
-    limited = json.loads(execute(registry, "search_text", query="absent", max_files=1).output)
+    limited = execute(registry, "search_text", query="absent", max_files=1).output
     assert limited["limit_reached"] and limited["limit_reason"] == "max_files"
     assert limited["next_offset"] is None
-    complete = json.loads(execute(registry, "search_text", query="absent", pattern="*.py").output)
+    complete = execute(registry, "search_text", query="absent", pattern="*.py").output
     assert complete["matches"] == [] and complete["limit_reached"] is False
 
 
@@ -267,7 +261,7 @@ def test_directory_traversal_budget_is_reported(registry, monkeypatch):
     for name, extra in [("find_files", {"pattern": "*"}), ("search_text", {"query": "total"})]:
         result = execute(registry, name, **extra)
         assert result.ok
-        assert json.loads(result.output)["limit_reason"] == "scan_limit"
+        assert result.output["limit_reason"] == "scan_limit"
 
 
 def test_large_file_and_utf8_bom_are_handled(repository, registry):
@@ -282,8 +276,8 @@ def test_parameter_errors_do_not_echo_sensitive_values(registry):
     """参数校验只报告字段和类型，不原样输出调用者放入错误参数的敏感值。"""
     result = execute(registry, "read_file", path="entry.py", max_chars="secret-value-123")
     assert result.error_type == "invalid_arguments"
-    assert "secret-value-123" not in result.output
-    assert json.loads(result.output)["issues"][0]["field"] == "max_chars"
+    assert "secret-value-123" not in json.dumps(result.output, ensure_ascii=False)
+    assert result.output["issues"][0]["field"] == "max_chars"
 
 
 def test_failure_recovery_uses_real_tools_through_unchanged_runtime(repository, registry):
@@ -306,9 +300,9 @@ def test_failure_recovery_uses_real_tools_through_unchanged_runtime(repository, 
     assert result.tool_counts == 4
     results = [message for message in result.messages if message.role == "tool"]
     assert [message.tool_call_id for message in results] == ["bad", "find", "search", "read"]
-    assert json.loads(results[0].content)["error_type"] == "file_not_found"
-    assert all(json.loads(message.content)["ok"] for message in results[1:])
-    assert "3:     return sum(values)" in json.loads(results[-1].content)["output"]
+    assert results[0].content.model_dump(mode="json")["error_type"] == "file_not_found"
+    assert all(message.content.model_dump(mode="json")["ok"] for message in results[1:])
+    assert "3:     return sum(values)" in results[-1].content.model_dump(mode="json")["output"]
 
 
 def test_parameter_failure_can_be_corrected_in_next_round(registry):
@@ -322,9 +316,9 @@ def test_parameter_failure_can_be_corrected_in_next_round(registry):
     )
     result = AgentRuntime(model, registry, system_prompt="test").run("读入口")
     assert result.status == "completed"
-    feedback = json.loads(model.requests[1][0][-1].content)
+    feedback = model.requests[1][0][-1].content.model_dump(mode="json")
     assert feedback["error_type"] == "invalid_arguments"
-    assert "start_line" in feedback["output"]
+    assert feedback["output"]["issues"][0]["field"] == "start_line"
 
 
 def test_application_registers_fixed_tools(repository, monkeypatch):
@@ -357,7 +351,7 @@ def test_unicode_case_insensitive_match_keeps_original_snippet_position(reposito
         registry, "search_text", path="unicode.txt", query="needle", case_sensitive=False
     )
     assert result.ok
-    assert "NEEDLE" in json.loads(result.output)["matches"][0]["text"]
+    assert "NEEDLE" in result.output["matches"][0]["text"]
 
 
 def test_empty_file_has_valid_default_read_but_no_out_of_range_columns(repository, registry):

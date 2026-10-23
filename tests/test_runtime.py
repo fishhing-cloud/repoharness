@@ -56,7 +56,7 @@ def test_tool_observation_is_sent_back_on_next_round():
     second_request = model.requests[1][0]
     assert [m.role for m in second_request] == ["system", "user", "assistant", "tool"]
     assert second_request[-1].tool_call_id == "one"
-    assert json.loads(second_request[-1].content) == {
+    assert second_request[-1].content.model_dump(mode="json") == {
         "ok": True,
         "output": "hello",
         "error_type": None,
@@ -90,7 +90,7 @@ def test_bad_json_becomes_feedback_and_model_can_recover(arguments):
     )
     result = runtime.run("recover")
     assert result.status == "completed"
-    assert json.loads(model.requests[1][0][-1].content)["error_type"] == "invalid_arguments"
+    assert model.requests[1][0][-1].content.model_dump(mode="json")["error_type"] == "invalid_arguments"
 
 
 def test_unknown_tool_becomes_feedback():
@@ -98,7 +98,7 @@ def test_unknown_tool_becomes_feedback():
         [tool_response(ToolCall(id="x", name="missing")), ModelResponse(content="done")]
     )
     assert runtime.run("question").status == "completed"
-    assert json.loads(model.requests[1][0][-1].content)["error_type"] == "unknown_tool"
+    assert model.requests[1][0][-1].content.model_dump(mode="json")["error_type"] == "unknown_tool"
 
 
 def test_tool_exception_becomes_feedback():
@@ -110,7 +110,7 @@ def test_tool_exception_becomes_feedback():
         [tool_response(echo_call()), ModelResponse(content="done")], [BrokenTool()]
     )
     assert runtime.run("question").status == "completed"
-    assert json.loads(model.requests[1][0][-1].content)["error_type"] == "execution_error"
+    assert model.requests[1][0][-1].content.model_dump(mode="json")["error_type"] == "execution_error"
 
 
 def test_round_limit_stops_repeating_model():
@@ -137,7 +137,7 @@ def test_tool_limit_preserves_observations_for_entire_batch():
     assert tool.values == ["first"]
     assert len(model.requests) == 1
     assert [m.tool_call_id for m in result.messages[-2:]] == ["a", "b"]
-    assert json.loads(result.messages[-1].content)["error_type"] == "tool_limit"
+    assert result.messages[-1].content.model_dump(mode="json")["error_type"] == "tool_limit"
 
 
 def test_provider_error_preserves_history():

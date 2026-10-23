@@ -11,7 +11,7 @@
 ```dotenv
 REPOHARNESS_TASK_MODE=review
 REPOHARNESS_WORKSPACE=examples/day04_review/head
-REPOHARNESS_TASK_CONFIG=task-config.review.example.json
+REPOHARNESS_TASK_CONFIG=task-config.example.json
 REPOHARNESS_REVIEW_CONFIG=review-input.example.json
 ```
 

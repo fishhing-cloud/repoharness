@@ -103,10 +103,12 @@ edit_file 只接受 path、old_text、new_text。旧文本须唯一匹配，零�
 测试执行时：
 
 1. 确认 Docker 与本地镜像可用，解析并记录实际镜像 ID。
-2. 把任务副本只读挂到 /input，把本次固定命令只读挂到 /control/spec.json。
+2. 在运行目录创建 tested-001.json（后续递增），写入 argv、入口和工作区版本；把任务副本只读挂到 /input，把这份工件只读挂到 /control/spec.json。
 3. 可信容器入口把 /input 复制到 tmpfs 的 /work/repo。
 4. 在 /work/repo 中以参数数组执行命令，不通过 Shell。
-5. 宿主读取退出码与实际容器状态，记录版本，再移除容器。
+5. 宿主读取退出码与实际容器状态，移除容器后，在同一份 tested-NNN.json 中补齐输出、退出码和隔离信息。
+
+同一任务内 run_tests 与 submit_fix 的完成重测共享编号，失败和取消也保留记录。已有编号不覆盖，重新创建执行器时从最大编号继续。容器名称仍使用唯一标识，避免不同任务冲突；不再生成独立的 -spec.json。容器内部仍读取 /control/spec.json 的 argv，现有入口和镜像无需修改。
 
 容器默认：网络关闭、根文件系统只读、非 root 用户 65534、去掉 capabilities、禁止提权、CPU=1、内存=512 MiB、进程=128、临时目录有大小限制。不挂载原仓库、Docker Socket、密钥或其他宿主目录。
 

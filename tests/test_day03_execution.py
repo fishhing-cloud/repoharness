@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -147,6 +148,67 @@ def test_container_arguments_mount_only_read_only_task_inputs(task, config, monk
     assert "sha256:fixed-image" in arguments
 
 
+def test_single_report_supplies_command_and_receives_result_after_cleanup(
+    task, config, monkeypatch
+):
+    """容器只读同一份命令工件；清理前不覆盖，结束后包含完整结果且不产生 spec 副本。"""
+    cli = FakeCLI()
+    original_run = cli.run
+    report = task.run_dir / "tested-001.json"
+    initial_states = []
+
+    def inspect_report(arguments, **kwargs):
+        """在创建与清理边界读取工件，确认容器执行期间的输入保持不变。"""
+        if arguments[0] in {"create", "rm"}:
+            state = json.loads(report.read_text(encoding="utf-8"))
+            initial_states.append(state)
+            assert state["argv"] == list(config.tests["unit"].argv)
+            assert state["workspace_version"] == task.version()
+            assert state["report_path"] == str(report)
+            assert state["container_id"] is None and state["output"] == ""
+        if arguments[0] == "create":
+            mount = f"type=bind,source={report.as_posix()},target=/control/spec.json,readonly"
+            assert mount in arguments
+        return original_run(arguments, **kwargs)
+
+    monkeypatch.setattr(cli, "run", inspect_report)
+    result = make_runner(task, config, monkeypatch, cli).execute("unit")
+    assert result.ok and len(initial_states) == 2
+    assert initial_states[0] == initial_states[1]
+    assert json.loads(report.read_text(encoding="utf-8")) == result.model_dump(mode="json")
+    assert result.output == "unit output"
+    assert not list(task.run_dir.glob("*-spec.json"))
+    assert not list(task.run_dir.glob("repoharness-*.json"))
+
+
+def test_report_numbering_continues_across_runners_and_failed_attempts(task, config, monkeypatch):
+    """环境失败也占序号；重新创建 Runner 时接续编号且不覆盖已有报告。"""
+    failed = make_runner(task, config, monkeypatch, FakeCLI(failure="info")).execute("unit")
+    first_path = Path(failed.report_path)
+    first_content = first_path.read_bytes()
+    assert first_path.name == "tested-001.json" and not failed.ok
+    assert json.loads(first_content)["argv"] == list(config.tests["unit"].argv)
+    cli = FakeCLI()
+    runner = make_runner(task, config, monkeypatch, cli)
+    second = runner.execute("unit")
+    third = runner.execute("unit")
+    assert Path(second.report_path).name == "tested-002.json"
+    assert Path(third.report_path).name == "tested-003.json"
+    assert first_path.read_bytes() == first_content
+    names = [call[call.index("--name") + 1] for call in cli.calls if call[0] == "create"]
+    assert len(set(names)) == 2 and all(name.startswith("repoharness-") for name in names)
+
+
+def test_report_numbering_uses_highest_existing_number(task, config, monkeypatch):
+    """目录内编号有空缺或超过三位时仍递增，其他文件不影响编号。"""
+    existing = task.run_dir / "tested-999.json"
+    existing.write_text('{"previous": true}', encoding="utf-8")
+    (task.run_dir / "tested-notes.json").write_text("{}", encoding="utf-8")
+    result = make_runner(task, config, monkeypatch).execute("unit")
+    assert Path(result.report_path).name == "tested-1000.json"
+    assert existing.read_text(encoding="utf-8") == '{"previous": true}'
+
+
 def test_unknown_entry_and_extra_command_parameters_are_rejected(task, config, monkeypatch):
     """模型提交 argv、环境或未声明入口时，在容器启动前得到失败反馈。"""
     cli = FakeCLI()
@@ -172,7 +234,7 @@ def test_test_failure_is_a_failed_tool_observation(task, config, monkeypatch):
     registry = ToolRegistry([RunTestsTool(task, runner)], policy=rule)
     result = registry.execute(ToolCall(id="test", name="run_tests", arguments='{"entry":"unit"}'))
     assert result.error_type == "tests_failed" and not result.ok
-    assert json.loads(result.output)["exit_code"] == 1
+    assert result.output["exit_code"] == 1
 
 
 def test_inspect_failure_still_removes_container(task, config, monkeypatch):
@@ -196,13 +258,12 @@ def test_cancellation_removes_container_and_saves_cancelled_state(task, config, 
     with pytest.raises(KeyboardInterrupt):
         runner.execute("unit")
     assert cli.calls[-1][:2] == ["rm", "--force"]
-    reports = list(task.run_dir.glob("repoharness-*.json"))
-    states = [
-        json.loads(path.read_text(encoding="utf-8"))
-        for path in reports
-        if not path.name.endswith("-spec.json")
-    ]
-    assert states[0]["error_type"] == "test_cancelled"
+    reports = list(task.run_dir.glob("tested-*.json"))
+    assert [path.name for path in reports] == ["tested-001.json"]
+    state = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert state["error_type"] == "test_cancelled"
+    assert state["argv"] == list(config.tests["unit"].argv)
+    assert not list(task.run_dir.glob("*-spec.json"))
 
 
 def test_workspace_change_during_test_invalidates_result(task, config, monkeypatch):
@@ -289,7 +350,7 @@ def test_run_tests_checks_task_permission_only_once(task, config, monkeypatch):
         ToolCall(id="test", name="run_tests", arguments='{"entry":"unit"}')
     )
     assert result.ok and checks == ["run_tests"]
-    assert json.loads(result.output)["workspace_version"] == task.version()
+    assert result.output["workspace_version"] == task.version()
 
 
 def test_run_tests_rejects_runner_from_another_workspace(task, config, monkeypatch):

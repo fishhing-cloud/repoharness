@@ -19,7 +19,7 @@ class ReadFileArgs(BaseModel):
     """约束文件路径、从 1 开始的行列位置、可选结束行及输出字符预算。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    path: str = Field(min_length=1, max_length=4096)
+    file_path: str = Field(min_length=1, max_length=4096)
     start_line: int = Field(default=1, ge=1)
     end_line: int | None = Field(default=None, ge=1)
     start_column: int = Field(default=1, ge=1)
@@ -57,7 +57,7 @@ class ReadFileTool:
     def invoke(self, arguments: dict[str, Any]) -> str:
         """按预算读取指定位置；失败抛给分发器，截断时明确给出未读位置。"""
         args = ReadFileArgs.model_validate(arguments)
-        path = resolve_path(self.workspace, args.path)
+        path = resolve_path(self.workspace, args.file_path)
         require_file(path)
         if path.stat().st_size > MAX_READ_BYTES:
             raise ToolError("file_too_large", "文件超过 2 MiB；请先缩小目标，选择较小的源码文件。")

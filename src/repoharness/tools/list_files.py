@@ -1,6 +1,5 @@
 """分页列出仓库目录，返回稳定顺序和明确的下一页位置。"""
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +35,7 @@ class ListFilesTool:
             parameters=ListFilesArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """过滤并排序目录条目，只有确实存在下一页时才标记截断。"""
         args = ListFilesArgs.model_validate(arguments)
         directory = resolve_path(self.workspace, args.path)
@@ -65,14 +64,11 @@ class ListFilesTool:
         candidates.sort(key=lambda entry: entry["path"])
         entries = candidates[args.offset : args.offset + args.max_entries]
         more = args.offset + len(entries) < len(candidates)
-        return json.dumps(
-            {
-                "entries": entries,
-                "limit_reached": more,
-                "next_offset": args.offset + len(entries) if more else None,
-            },
-            ensure_ascii=False,
-        )
+        return {
+            "entries": entries,
+            "limit_reached": more,
+            "next_offset": args.offset + len(entries) if more else None,
+        }
 
 
 def main() -> None:

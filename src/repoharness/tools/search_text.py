@@ -1,6 +1,5 @@
 """按文件名过滤、分页搜索仓库文本，显式报告扫描限额和跳过文件。"""
 
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -53,7 +52,7 @@ class SearchTextTool:
             parameters=SearchTextArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """有界扫描文本；目录内不可读文件计入跳过原因，显式文件读取失败则返回错误。"""
         args = SearchTextArgs.model_validate(arguments)
         path = resolve_path(self.workspace, args.path)
@@ -111,24 +110,28 @@ class SearchTextTool:
             if error.error_type != "scan_limit":
                 raise
             limit_reason = "scan_limit"
-        return json.dumps(
-            {
-                "matches": matches,
-                "scanned_files": scanned,
-                "skipped_files": skipped,
-                "limit_reached": limit_reason is not None,
-                "limit_reason": limit_reason,
-                "next_offset": args.offset + len(matches)
-                if limit_reason == "max_matches"
-                else None,
-            },
-            ensure_ascii=False,
-        )
+        return {
+            "matches": matches,
+            "scanned_files": scanned,
+            "skipped_files": skipped,
+            "limit_reached": limit_reason is not None,
+            "limit_reason": limit_reason,
+            "next_offset": args.offset + len(matches) if limit_reason == "max_matches" else None,
+        }
+
 
 def main() -> None:
     """实例化工具并直接调用一次 invoke，便于逐行 debug。"""
     tool = SearchTextTool(Path("E:\\python_code\\repo_harness"))
-    result = tool.invoke({"query": "resolve", "path": "src/repoharness/tools", "pattern": "*.py", "case_sensitive": True, "max_matches": 100})
+    result = tool.invoke(
+        {
+            "query": "resolve",
+            "path": "src/repoharness/tools",
+            "pattern": "*.py",
+            "case_sensitive": True,
+            "max_matches": 100,
+        }
+    )
     print(result)
 
 

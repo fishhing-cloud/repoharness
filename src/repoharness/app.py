@@ -1,16 +1,17 @@
 """Interactive application: configure once, then talk to one agent session."""
 
+import json
 import tempfile
 from pathlib import Path
 
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import RunResult, RuntimeConfig, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig, load_task_config
+from repoharness.fix.session import FixSession
 from repoharness.models.model_client import ModelClient
 from repoharness.permissions.policy import PermissionPolicy
 from repoharness.review.session import ReviewSession
 from repoharness.runtime.loop import AgentRuntime
-from repoharness.sessions.artifacts import write_json
 from repoharness.sessions.recorder import SessionRecorder
 from repoharness.settings import Settings, load_settings
 from repoharness.tasks.setup import configure_task, validate_mode
@@ -23,8 +24,14 @@ def show_tool_result(call: ToolCall, result: ToolResult) -> None:
     """显示工具成功或失败及输出预览，完整观察结果仍由 Conversation 保存。"""
     state = "成功" if result.ok else f"失败：{result.error_type}"
     print(f"\n[工具 {call.name}] {state}")
-    preview = result.output[:300]
-    if len(result.output) > 300:
+    # 控制台是展示边界；格式化对象不会改变内存中的工具结果。
+    output = (
+        result.output
+        if isinstance(result.output, str)
+        else json.dumps(result.output, ensure_ascii=False, indent=2)
+    )
+    preview = output[:300]
+    if len(output) > 300:
         preview += "\n..."
     if preview:
         print(preview)
@@ -41,11 +48,10 @@ def build_runtime(settings: Settings) -> AgentRuntime:
     workspace = create_workspace(
         settings.workspace, settings.runs_dir or Path(tempfile.gettempdir()) / "repoharness-runs"
     )
-    task = configure_task(settings, workspace, task_config)  # 返回tool, prompt, review...,因为不同mode这些值不一样,所以都写在task里
+    # 返回 tool、prompt、review/fix；不同 mode 的这些值统一放在 task 中。
+    task = configure_task(settings, workspace, task_config)
     policy = PermissionPolicy(workspace, settings.task_mode, task_config)
     tools = ToolRegistry(task.tools, policy=policy)
-    if settings.task_mode != "normal":
-        write_json(workspace.run_dir / "task-config.json", task_config.model_dump(mode="json"))
     model = ModelClient(
         api_format=settings.api_format,
         api_key=settings.api_key,
@@ -74,20 +80,28 @@ def build_runtime(settings: Settings) -> AgentRuntime:
     )
 
     def observe(call: ToolCall, result: ToolResult) -> None:
-        """先保存公共工具记录，再让审查任务追加业务信息，最后显示工具预览。"""
+        """先保存公共工具记录，再让当前任务接收真实测试结果，最后显示预览。"""
         recorder.observe_tool(call, result)
         if task.review is not None:
             task.review.observe_tool(call, result)
+        if task.fix is not None:
+            task.fix.observe_tool(call, result)
         show_tool_result(call, result)
 
     def finish(result: RunResult) -> None:
-        """所有模式保存公共结果，审查模式额外生成报告；业务保存失败不能标记成功。"""
+        """先保存任务报告和补丁，再保存公共结果；工件失败不能标记成功。"""
         if task.review is not None:
             try:
                 task.review.finish(result)
             except (OSError, ValueError):
                 result.status = "artifact_error"
                 result.error = "审查报告保存失败，请检查结果目录。"
+        if task.fix is not None:
+            try:
+                task.fix.finish(result)
+            except (OSError, ValueError, ToolError):
+                result.status = "artifact_error"
+                result.error = "修复补丁或报告保存失败，请检查结果目录与副本。"
         recorder.finish(result)
 
     return AgentRuntime(
@@ -96,7 +110,7 @@ def build_runtime(settings: Settings) -> AgentRuntime:
         system_prompt=task.system_prompt,
         config=config,
         on_tool_result=observe,
-        completion_validator=task.review,
+        completion_validator=task.review or task.fix,
         on_run_finished=finish,
         on_checkpoint=recorder.checkpoint,
     )
@@ -160,4 +174,10 @@ def main(project_dir: Path | None = None) -> int:
     if isinstance(runtime.completion_validator, ReviewSession):
         print(f"固定审查：{runtime.completion_validator.snapshot.specification.title}")
         print(f"审查报告：{runtime.completion_validator.run_dir / 'report.md'}")
+    if isinstance(runtime.completion_validator, FixSession):
+        print(
+            f"修复任务：{runtime.completion_validator.issue.task_id} | "
+            f"{runtime.completion_validator.issue.title}"
+        )
+        print(f"修复报告：{runtime.completion_validator.run_dir / 'report.md'}")
     return chat(runtime)

@@ -2,28 +2,29 @@
 
 from typing import Any, Protocol
 
-from repoharness.contracts import ToolCall, ToolDefinition, ToolResult
+from repoharness.contracts import ToolCall, ToolDefinition, ToolOutput, ToolResult
 
 
 class ToolError(Exception):
     """工具内部抛出的预期失败，由 after_tool 转换为 ToolResult，不作为返回值。"""
 
-    def __init__(self, error_type: str, message: str) -> None:
-        """保存对模型可见的错误说明，不包含底层异常或宿主敏感信息。"""
+    def __init__(self, error_type: str, message: str, *, output: ToolOutput | None = None) -> None:
+        """异常说明保留文本，结构化失败详情直接交给 after_tool，不做 JSON 编码。"""
         super().__init__(message)
         self.error_type = error_type
+        self.output: ToolOutput = message if output is None else output
 
 
 class Tool(Protocol):
-    """约定工具提供参数 schema，并将一次执行结果返回为文本。"""
+    """约定工具提供参数 schema，直接返回文本或结构化对象。"""
 
     @property
     def definition(self) -> ToolDefinition:
         """返回工具名称、用途和参数约束，供模型选择调用。"""
         ...
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
-        """校验并执行一次调用；正常返回文本，预期失败抛异常交给 after_tool 转换。"""
+    def invoke(self, arguments: dict[str, Any]) -> ToolOutput:
+        """校验并执行一次调用；正常返回文本/对象，预期失败交给 after_tool 转换。"""
         ...
 
 

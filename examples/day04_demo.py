@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from repoharness.app import build_runtime
-from repoharness.contracts import Message, ModelResponse, ToolCall, ToolDefinition
+from repoharness.contracts import Message, ModelResponse, ToolCall, ToolDefinition, ToolResult
 from repoharness.execution.config import load_task_config
 from repoharness.execution.docker_runner import DockerTestRunner
 from repoharness.models.model_client import ModelClient, ModelError
@@ -49,11 +49,9 @@ class DemoReviewer(ModelClient):
             primary = None
             for message in messages:
                 if message.role == "tool":
-                    outer = json.loads(message.content or "{}")
-                    try:
-                        item = json.loads(outer.get("output", ""))
-                    except (ValueError, TypeError):
+                    if not isinstance(message.content, ToolResult) or not message.content.ok:
                         continue
+                    item = message.content.output
                     if isinstance(item, dict) and item.get("id", "").startswith("ev_"):
                         evidence.append(item["id"])
                         if item["side"] == "head" and item["path"] == "pricing/checkout.py":
@@ -118,7 +116,7 @@ def run_demo(*, run_docker: bool = True, output_dir: Path | None = None) -> dict
         base_url="https://example.invalid",
         workspace=root / "examples/day04_review/head",
         task_mode="review",
-        task_config_path=root / "task-config.review.example.json",
+        task_config_path=root / "task-config.example.json",
         review_config_path=root / "review-input.example.json",
         runs_dir=Path(tempfile.gettempdir()) / "repoharness-day04-runs",
     )

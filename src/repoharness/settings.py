@@ -31,6 +31,7 @@ class Settings:
     wsl_distro: str = "Ubuntu"
     review_config_path: Path | None = None
     max_completion_corrections: int = 2
+    fix_config_path: Path | None = None
 
 
 def load_settings(project_dir: Path) -> Settings:
@@ -87,6 +88,13 @@ def load_settings(project_dir: Path) -> Settings:
         review_path = project_dir / review_path
     if mode == "review" and review_path is None:
         raise ValueError("review 模式必须填写 REPOHARNESS_REVIEW_CONFIG。")
+    # Fix 与 Review 分别加载自己的输入；切换模式时忽略未启用的配置。
+    fix_value = get("REPOHARNESS_FIX_CONFIG").strip() if mode == "fix" else ""
+    fix_path = Path(fix_value).expanduser() if fix_value else None
+    if fix_path is not None and not fix_path.is_absolute():
+        fix_path = project_dir / fix_path
+    if mode == "fix" and fix_path is None:
+        raise ValueError("fix 模式必须填写 REPOHARNESS_FIX_CONFIG。")
     return Settings(
         api_key=api_key,
         workspace=workspace,
@@ -101,5 +109,6 @@ def load_settings(project_dir: Path) -> Settings:
         docker_backend=cast(Literal["auto", "native", "wsl"], backend),
         wsl_distro=get("REPOHARNESS_WSL_DISTRO", "Ubuntu"),
         review_config_path=review_path.resolve() if review_path else None,
+        fix_config_path=fix_path.resolve() if fix_path else None,
         max_completion_corrections=limits.max_completion_corrections,
     )

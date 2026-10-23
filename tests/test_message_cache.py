@@ -46,9 +46,9 @@ def history():
             role="assistant",
             tool_calls=[ToolCall(id="a", name="read_file"), ToolCall(id="b", name="missing")],
         ),
-        Message(role="tool", tool_call_id="a", content='{"ok":true,"output":"source"}'),
+        Message(role="tool", tool_call_id="a", content=ToolResult(ok=True, output="source")),
         Message(role="system", content="additional system instruction"),
-        Message(role="tool", tool_call_id="b", content='{"ok":false,"error_type":"missing"}'),
+        Message(role="tool", tool_call_id="b", content=ToolResult(ok=False, error_type="missing")),
         Message(role="user", content="continue"),
         Message(
             role="assistant",

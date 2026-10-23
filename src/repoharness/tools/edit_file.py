@@ -1,7 +1,6 @@
 """精确编辑任务副本并返回版本证据；任务模式与文件权限由 Registry 的前置 Hook 检查。"""
 
 import hashlib
-import json
 import os
 import tempfile
 from pathlib import Path
@@ -44,7 +43,7 @@ class EditFileTool:
             parameters=EditFileArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """校验参数、路径和匹配后原子替换文件，输出哈希及版本；不重复检查任务权限。"""
         args = EditFileArgs.model_validate(arguments)
         workspace = self.workspace
@@ -82,19 +81,17 @@ class EditFileTool:
                     raise PermissionError("Temporary edit file escaped workspace")
                 temporary.unlink()
         change = {
-            "event": "file_edited",
             "path": path.relative_to(workspace.path).as_posix(),
             "before_sha256": before,
             "after_sha256": hashlib.sha256(changed).hexdigest(),
             "workspace_version": workspace.version(),
         }
 
-        workspace.record(change)
-        return json.dumps(change, ensure_ascii=False)
+        # 变更证据随 ToolResult 交给公共记录器，不额外写独立编辑事件。
+        return change
 
 
-if __name__ == '__main__':
-
+if __name__ == "__main__":
     workspace = create_workspace(
         Path("E:\\python_code\\learn_git"),
         Path("E:\\python_code\\repo_harness\\repoharness-runs"),
@@ -111,13 +108,7 @@ if __name__ == '__main__':
     else:
         file_path = workspace.path / target
         content = file_path.read_text(encoding="utf-8")
-        result = tool.invoke(
-            {
-                "path": target,
-                "old_text": "好",
-                "new_text": "不好"
-            }
-        )
+        result = tool.invoke({"path": target, "old_text": "好", "new_text": "不好"})
         print("edit_file 返回:", result)
         print("原始仓库未被改动:", workspace.original_unchanged())
         print("编辑后的副本内容:\n", file_path.read_text(encoding="utf-8"))

@@ -1,9 +1,6 @@
 """按文件名模式定位源码，减少模型逐层猜测目录和重复读取。"""
 
-import json
-import os
-from pathlib import Path, PurePosixPath
-from time import monotonic
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -49,7 +46,7 @@ class FindFilesTool:
             parameters=FindFilesArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """分页返回匹配路径，明确区分没有结果、存在下一页和扫描受限。"""
         args = FindFilesArgs.model_validate(arguments)
         path = resolve_path(self.workspace, args.path)
@@ -74,16 +71,14 @@ class FindFilesTool:
             if error.error_type != "scan_limit":
                 raise
             limit_reason = "scan_limit"
-        return json.dumps(
-            {
-                "files": files,
-                "scanned_files": scanned,
-                "limit_reached": limit_reason is not None,
-                "limit_reason": limit_reason,
-                "next_offset": args.offset + len(files) if limit_reason == "max_results" else None,
-            },
-            ensure_ascii=False,
-        )
+        return {
+            "files": files,
+            "scanned_files": scanned,
+            "limit_reached": limit_reason is not None,
+            "limit_reason": limit_reason,
+            "next_offset": args.offset + len(files) if limit_reason == "max_results" else None,
+        }
+
 
 def main() -> None:
     """实例化工具并直接调用一次 invoke，便于逐行 debug。"""

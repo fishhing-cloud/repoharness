@@ -42,7 +42,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 - 任务副本：每次启动复制目标仓库，原目录不作为 Agent 的写入目标。
 - 编辑与验证：Review/Fix 权限、唯一匹配 edit_file、固定入口的 Docker run_tests。
 
-默认 normal 模式用于只读查询与代码解释；review 用于固定版本审查；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。固定版本 PR Review、代码证据与结构化报告已接入；上下文压缩、Patch 导出和持久化恢复仍在后续计划中。
+默认 normal 模式用于只读查询与代码解释；review 用于固定版本审查；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。固定版本 PR Review、代码证据与结构化报告已接入；Fix 完成校验与 Patch 导出已接入；上下文压缩和持久化恢复仍在后续计划中。
 
 测试、类型检查和打包是开发辅助，不是启动 Agent 的步骤，暂时无需先读。需要时看 [开发说明](docs/development.md)。核心循环的学习说明见 [第一天说明](docs/day01-loop.md)。工具使用和源码阅读顺序见 [第二天说明](docs/day02-tools.md)，当前里程碑见 [执行计划](docs/project-plan.md)。
 
@@ -84,7 +84,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 |---|---|---|
 | normal（默认） | 查询文件、搜索、解释仓库 | 四个只读工具，直接自然语言回答 |
 | review | 固定 base/head 的代码审查 | 只读工具、diff、证据读取、finding 提交；需通过审查完成检查 |
-| fix | 修改获准的生产文件 | 只读工具、精确编辑、已配置的隔离测试；完整修复验证和 Patch 仍待实现 |
+| fix | 修改获准的生产文件 | 只读工具、精确编辑、隔离测试、补丁查看与提交；提交时重新测试最新补丁 |
 
 normal 不读取审查输入或测试配置，也不构造 Docker 执行器。review 必须设置
 REPOHARNESS_REVIEW_CONFIG。normal/fix 会忽略留在 .env 中的审查配置，不会隐式切换模式。
@@ -92,8 +92,28 @@ review/fix 仅在可信任务配置声明测试入口时提供 run_tests。
 
 所有模式在代码副本之外保存 run-config.json、events.jsonl、session.json、run.json、
 result.md 和 turns/逐轮结果。后续回答及 clear 不删除已完成轮次，result.md 累计展示各轮回答。
-Review 另有输入、证据、findings.json 和 report.md；normal/fix 不产生这些审查专用文件。
+Review 另有输入、证据、findings.json 和 report.md；Fix 另有 patch.diff、fix-result.json 和自己的 report.md。normal 不生成任务报告。
 配置快照使用明确的字段清单，不保存模型 API Key。运行日志含对话和工具内容，请按本地项目资料保管。
 过程快照用于排查问题，完整的 resume、自动重放与恢复仍在后续计划中。
 
 源码阅读顺序和目录含义见 [模式与公共工件](docs/modes-and-artifacts.md)。
+
+## 第五天：完整小型修复
+
+依然直接运行 main.py。在 .env 中选择 fix、设置任务仓库、可信测试配置，以及 REPOHARNESS_FIX_CONFIG=fix-input.example.json 后，输入“开始修复”。
+新增 get_fix_diff 和 submit_fix；提交时重新运行配置中的全部可见测试，失败反馈返回模型继续修正。
+启动时加载并校验 Issue 文件，保存 fix-input.json；后续聊天用于启动和补充约束。完成检查核对最新补丁版本，最后生成 patch.diff、fix-result.json 和修复报告；不自动写回原仓库。
+
+[第五天使用与源码说明](docs/day05-fix.md) · [工程验收记录](docs/day05-validation.md)
+
+examples/day05_demo.py 不需要 API Key，使用脚本模型及真实 Docker 演示错误补丁失败、正确补丁通过。
+复用第四天人工案例，只证明工程链路，不报告真实模型的修复率。
+
+
+## 工具结果的数据流
+
+ToolResult 和 Conversation 直接保存工具对象，到模型适配器和文件写入边界才序列化。
+结构化 output 自然成为日志中的对象；文件原文和测试 stdout 保持文本。
+已删除 sessions/serialization.py 的递归展开逻辑，不再重复生成 task-config.json；
+完整执行配置统一保存在 run-config.json.execution。
+详见 [工具结果数据流](docs/structured-tool-results.md)。

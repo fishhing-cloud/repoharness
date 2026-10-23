@@ -1,15 +1,16 @@
 """提交结构化审查结果；报告路径由程序决定，模型不能向任意位置写报告。"""
 
-import json
-from typing import Any, Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
 from repoharness.contracts import ToolDefinition
 from repoharness.review.schemas import Finding
+from repoharness.review.schemas import SubmitFindingsArgs as ReviewSubmission
 from repoharness.review.session import ReviewSession
 
-class SubmitFindingsArgs(BaseModel):
+
+class SubmitFindingsArgs(ReviewSubmission):
     """一次提交完整 finding 集合；空集合表示未发现确认问题，不保证仓库无缺陷。"""
 
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
@@ -41,7 +42,7 @@ class SubmitFindingsTool:
             parameters=SubmitFindingsArgs.model_json_schema(),
         )
 
-    def invoke(self, arguments: dict[str, Any]) -> str:
+    def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """先校验 schema，再校验版本和证据，成功后生成 JSON 与 Markdown 报告。"""
         submission = SubmitFindingsArgs.model_validate(arguments)
-        return json.dumps(self.review.submit(submission), ensure_ascii=False)
+        return self.review.submit(submission)

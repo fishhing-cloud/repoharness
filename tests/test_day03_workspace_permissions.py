@@ -91,24 +91,20 @@ def test_review_cannot_edit_through_registry(task):
 
 
 def test_fix_edit_records_hashes_and_keeps_original(task):
-    """编辑工具独立保存文件变更证据，写入只发生在副本，原目录保持不变。"""
+    """编辑返回哈希与版本证据但不自行写事件，写入只发生在副本。"""
     rule = policy(task)
     registry = ToolRegistry([EditFileTool(task)], policy=rule)
     original_version = task.version()
     result = edit(registry, path="app.py", old_text="return a * b", new_text="return a / b")
     assert result.ok
-    data = json.loads(result.output)
+    data = result.output
     assert data["before_sha256"] != data["after_sha256"]
     assert task.version() != original_version
     assert data["workspace_version"] == task.version()
     assert "return a / b" in (task.path / "app.py").read_text(encoding="utf-8")
     assert "return a * b" in (task.source / "app.py").read_text(encoding="utf-8")
-    assert data["event"] == "file_edited"
-    records = [
-        json.loads(line)
-        for line in (task.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    assert records == [data]  # 独立调用也保存变更事实，不依赖公共记录器。
+    assert "event" not in data
+    assert not (task.run_dir / "events.jsonl").exists()  # 事件统一由公共记录器保存。
     assert task.original_unchanged()
 
 

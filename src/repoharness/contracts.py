@@ -1,8 +1,8 @@
 """Provider-neutral data contracts; SDK objects never enter the runtime."""
 
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Contract(BaseModel):
@@ -16,12 +16,32 @@ class ToolCall(Contract):
     arguments: str = "{}"
 
 
+# 文本原文保持字符串，结构化工具结果保持字典或列表。
+ToolOutput = str | dict[str, Any] | list[Any]
+
+
+class ToolResult(Contract):
+    """统一工具成功/失败结果；output 不提前编码成 JSON 字符串。"""
+
+    ok: bool
+    output: ToolOutput = ""
+    error_type: str | None = None
+
+
 class Message(Contract):
     role: Literal["system", "user", "assistant", "tool"]
-    content: str | None = None
+    # 普通消息保存文本；工具消息直接保存 ToolResult，发送模型时才编码。
+    content: str | ToolResult | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_content_role(self) -> Self:
+        """结构化结果只用于 tool 消息，普通用户和模型文本不能混入工具对象。"""
+        if self.role != "tool" and isinstance(self.content, ToolResult):
+            raise ValueError("只有 tool 消息可以保存 ToolResult。")
+        return self
 
 
 class ToolDefinition(Contract):
@@ -44,12 +64,6 @@ class ModelResponse(Contract):
     model: str | None = None
     # Opaque provider state, e.g. Anthropic signed content blocks for the next request.
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class ToolResult(Contract):
-    ok: bool
-    output: str = ""
-    error_type: str | None = None
 
 
 TaskMode = Literal["normal", "review", "fix"]

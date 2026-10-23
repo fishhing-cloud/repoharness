@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from repoharness.contracts import TaskMode, ToolCall, ToolResult
+from repoharness.contracts import TaskMode, ToolCall, ToolOutput, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.tools.base import Tool, ToolError
 from repoharness.tools.workspace import match_pattern, resolve_path, validate_pattern
@@ -15,6 +15,7 @@ from repoharness.workspaces.copy_workspace import TaskWorkspace
 
 READ_TOOLS = {"list_files", "find_files", "read_file", "search_text"}
 REVIEW_TOOLS = {"get_review_diff", "read_review_file", "submit_findings"}
+FIX_TOOLS = {"get_fix_diff", "submit_fix"}
 PROTECTED = (
     "tests/*",
     "**/tests/*",
@@ -27,6 +28,15 @@ PROTECTED = (
     "task-config*.json",
     "**/task-config*.json",
 )
+
+
+def check_editable_path(relative: str, config: TaskConfig) -> None:
+    """共享编辑范围规则，供工具前置授权和最终补丁检查使用，避免两套范围不一致。"""
+    protected = PROTECTED + config.protected_patterns
+    if any(match_pattern(relative.casefold(), validate_pattern(p).casefold()) for p in protected):
+        raise ToolError("permission_denied", "禁止修改测试和任务配置，请修复生产代码。")
+    if not any(match_pattern(relative, validate_pattern(p)) for p in config.editable_patterns):
+        raise ToolError("permission_denied", "该文件不在本任务允许编辑的范围内。")
 
 
 class ToolPolicy:
@@ -54,7 +64,7 @@ class ToolPolicy:
         return tool, arguments
 
     def after_tool(
-        self, call: ToolCall, *, output: str = "", error: Exception | None = None
+        self, call: ToolCall, *, output: ToolOutput = "", error: Exception | None = None
     ) -> ToolResult:
         """把正常输出或异常统一为 ToolResult；不回显原始参数值和未知异常详情。"""
         if error is None:
@@ -71,13 +81,10 @@ class ToolPolicy:
             return ToolResult(
                 ok=False,
                 error_type="invalid_arguments",
-                output=json.dumps(
-                    {"message": "请按工具 schema 修正以下参数后重试。", "issues": issues},
-                    ensure_ascii=False,
-                ),
+                output={"message": "请按工具 schema 修正以下参数后重试。", "issues": issues},
             )
         if isinstance(error, ToolError):
-            return ToolResult(ok=False, error_type=error.error_type, output=str(error))
+            return ToolResult(ok=False, error_type=error.error_type, output=error.output)
         if isinstance(error, FileNotFoundError):
             error_type = "file_not_found"
             message = "路径不存在。先用 list_files 或 find_files 确认文件名，再重试。"
@@ -124,6 +131,10 @@ class PermissionPolicy(ToolPolicy):
             if self.mode != "review":
                 raise ToolError("permission_denied", "审查专用工具只允许在 Review 模式使用。")
             return  # 路径侧别由绑定固定快照的审查工具检查，不能按 head 根目录解析 base。
+        if name in FIX_TOOLS:
+            if self.mode != "fix":
+                raise ToolError("permission_denied", "修复专用工具只允许在 Fix 模式使用。")
+            return
         if name not in READ_TOOLS | {"edit_file", "run_tests"}:
             raise ToolError("permission_denied", "任务策略未授权该工具。")
         if name == "run_tests":
@@ -139,13 +150,4 @@ class PermissionPolicy(ToolPolicy):
         path = resolve_path(self.workspace.path, raw_path)
         if name == "edit_file":
             relative = path.relative_to(self.workspace.path).as_posix()
-            protected = PROTECTED + self.config.protected_patterns
-            if any(
-                match_pattern(relative.casefold(), validate_pattern(p).casefold())
-                for p in protected
-            ):
-                raise ToolError("permission_denied", "禁止修改测试和任务配置，请修复生产代码。")
-            if not any(
-                match_pattern(relative, validate_pattern(p)) for p in self.config.editable_patterns
-            ):
-                raise ToolError("permission_denied", "该文件不在本任务允许编辑的范围内。")
+            check_editable_path(relative, self.config)

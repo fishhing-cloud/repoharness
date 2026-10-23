@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from repoharness.contracts import ToolCall, ToolDefinition, ToolResult
+from repoharness.contracts import ToolCall, ToolDefinition, ToolOutput, ToolResult
 from repoharness.permissions.policy import ToolPolicy
 from repoharness.tools.base import Tool
 
@@ -10,9 +10,7 @@ from repoharness.tools.base import Tool
 class ToolRegistry:
     """保存工具与 schema 快照，只编排执行流程；检查和结果转换交给策略。"""
 
-    def __init__(
-        self, tools: Iterable[Tool] = (), *, policy: ToolPolicy | None = None
-    ) -> None:
+    def __init__(self, tools: Iterable[Tool] = (), *, policy: ToolPolicy | None = None) -> None:
         """注册固定工具；未指定任务策略时，使用保留通用参数和错误处理的基础策略。"""
         self.policy = policy if policy is not None else ToolPolicy()
         self._tools: dict[str, Tool] = {}
@@ -35,7 +33,7 @@ class ToolRegistry:
 
     def execute(self, call: ToolCall) -> ToolResult:
         """前置检查通过才执行；普通异常交后置 Hook 转换，用户中断继续向 Runtime 传播。"""
-        output = ""
+        output: ToolOutput = ""
         error: Exception | None = None
         try:
             tool, arguments = self.policy.before_tool(call, self._tools)

@@ -1,6 +1,6 @@
 {
   "image": "repoharness-tests:py312",
-  "editable_patterns": ["*.txt"],
+  "editable_patterns": ["*.py"],
   "tests": {
     "unit": {
       "argv": ["python", "-m", "unittest", "discover", "-s", "tests", "-v"],

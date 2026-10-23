@@ -25,6 +25,7 @@ def clean_settings(monkeypatch):
         "REPOHARNESS_TASK_MODE",
         "REPOHARNESS_RUNS_DIR",
         "REPOHARNESS_TASK_CONFIG",
+        "REPOHARNESS_FIX_CONFIG",
         "REPOHARNESS_DOCKER_BACKEND",
         "REPOHARNESS_WSL_DISTRO",
     ):
@@ -74,7 +75,7 @@ def test_interactive_follow_up_retains_previous_tools_and_answer(tmp_path, monke
     assert "read_file" in output
     assert "The previous file is sample.py." in output
     follow_up = model.requests[2][0]
-    assert any(m.role == "tool" and "return a + b" in m.content for m in follow_up)
+    assert any(m.role == "tool" and "return a + b" in m.content.output for m in follow_up)
     assert any(
         m.role == "assistant" and m.content == "This file adds two numbers." for m in follow_up
     )

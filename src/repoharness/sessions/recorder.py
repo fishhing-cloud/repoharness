@@ -1,17 +1,40 @@
 """保存通用运行记录；不解释 diff、finding 或修复是否成功。"""
 
+import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Never
 
 from repoharness.contracts import Message, RunResult, TaskMode, ToolCall, ToolResult
 from repoharness.sessions.artifacts import atomic_write, write_json
-from repoharness.sessions.serialization import (
-    export_arguments,
-    export_messages,
-    export_tool_result,
-)
 from repoharness.workspaces.copy_workspace import TaskWorkspace
+
+
+def _reject_constant(value: str) -> Never:
+    """日志参数拒绝非标准 JSON 常量，保留原始无效参数供排错。"""
+    raise ValueError("Non-finite JSON constant")
+
+
+def export_arguments(raw: str) -> dict[str, Any]:
+    """只展开工具参数外层 JSON；非法参数保留原文，不改变模型和执行层的输入。"""
+    if len(raw) > 64000:
+        return {"arguments": None, "raw_arguments": raw, "arguments_error": "too_large"}
+    try:
+        value = json.loads(raw, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return {"arguments": None, "raw_arguments": raw, "arguments_error": "invalid_json"}
+    if not isinstance(value, dict):
+        return {"arguments": None, "raw_arguments": raw, "arguments_error": "expected_object"}
+    return {"arguments": value}
+
+
+def export_messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
+    """工具结果由 Pydantic 自然导出为对象；这里只整理参数，不猜测文件原文。"""
+    exported = [message.model_dump(mode="json") for message in messages]
+    for item in exported:
+        for call in item["tool_calls"]:
+            call.update(export_arguments(call["arguments"]))
+    return exported
 
 
 class SessionRecorder:
@@ -28,7 +51,9 @@ class SessionRecorder:
         self.round = 0
         self._answers: dict[int, str] = {}
         (self.run_dir / "turns").mkdir(exist_ok=True)  # 初始化turn文件夹
-        write_json(self.run_dir / "run-config.json", dict(configuration))  # 初始化一个run-config.json
+        write_json(
+            self.run_dir / "run-config.json", dict(configuration)
+        )  # 初始化一个run-config.json
         self._save_session("ready", "session_started", [])  # 存当前状态, session.json
         self._record("session_started")  # 记录发生历史, events.jsonl
 
@@ -78,7 +103,7 @@ class SessionRecorder:
             tool_call_id=call.id,
             tool=call.name,
             **export_arguments(call.arguments),
-            result=export_tool_result(result),
+            result=result.model_dump(mode="json"),
         )
 
     def finish(self, result: RunResult) -> None:

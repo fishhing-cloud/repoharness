@@ -1,0 +1,67 @@
+"""把程序记录的补丁、测试和停止状态渲染为可阅读的修复报告。"""
+
+from typing import Any
+
+
+def render_report(data: dict[str, Any]) -> str:
+    """明确区分可见测试验证、运行是否完成和未进行的独立正确性评测。"""
+    task = data["task"]
+    lines = [
+        "# RepoHarness 修复报告",
+        "",
+        f"- 运行状态：{data['status']}",
+        f"- 当前补丁通过提交验证：{data['verification']['current_patch_verified']}",
+        f"- 原仓库保持不变：{data['source_unchanged']}",
+        f"- 初始版本：`{data['base_version']}`",
+        f"- 补丁版本：`{data['workspace_version']}`",
+        "- 补丁文件：patch.diff（相对于初始仓库，a/、b/ 路径）",
+        "",
+        "## 缺陷描述",
+        "",
+        f"任务：{task['task_id']} — {task['title']}",
+        "",
+        data.get("issue") or "尚未收到用户任务。",
+        "",
+    ]
+    if task["reproduction"]:
+        lines.extend(["## 复现步骤", ""])
+        lines.extend(f"{index}. {step}" for index, step in enumerate(task["reproduction"], 1))
+        lines.append("")
+    if task["expected_behavior"]:
+        lines.extend(["## 预期行为", "", task["expected_behavior"], ""])
+    lines.extend([f"来源类型：{task['source_kind']}", ""])
+    if task["source_url"]:
+        lines.extend([f"来源：{task['source_url']}", ""])
+    lines.extend(["## 修复说明", "", data["summary"], ""])
+    lines.extend(f"- {change}" for change in data["changes"])
+    lines.extend(["", "## 修改文件", ""])
+    lines.extend(f"- `{item['path']}`：{item['kind']}" for item in data["changed_files"])
+    if not data["changed_files"]:
+        lines.append("尚无实际修改。")
+    lines.extend(["", "## 测试反馈", ""])
+    for label, key in (("Agent 调用", "test_runs"), ("提交时重新验证", "verification_runs")):
+        for test in data[key]:
+            lines.append(
+                f"- {label} `{test['entry']}`：ok={test['ok']}，exit={test['exit_code']}，"
+                f"error={test['error_type']}，版本 `{test['workspace_version']}`；"
+                f"完整输出：`{test['report_path']}`"
+            )
+            if test["output"]:
+                # 报告保留输出预览，完整输出留在版本化容器执行工件中。
+                lines.extend(["", "~~~~text", test["output"][:4000], "~~~~", ""])
+    if not data["test_runs"] and not data["verification_runs"]:
+        lines.append("测试尚未执行，不代表测试通过。")
+    lines.extend(["", "## 未解决事项与边界", ""])
+    lines.extend(f"- {issue}" for issue in data["unresolved_issues"])
+    lines.extend(f"- 补丁约束失败：{issue}" for issue in data["violations"])
+    lines.extend(
+        [
+            "- 仅验证可信配置中全部可见测试，未执行隐藏测试或独立 Evaluator。",
+            "- 测试通过不能充分证明缺陷完全修好；不能据此声称真实模型修复成功率。",
+            "- 补丁供人工检查，本程序不会自动写回原仓库。",
+            "",
+        ]
+    )
+    if data.get("error"):
+        lines.extend(["## 停止原因", "", data["error"], ""])
+    return "\n".join(lines)
