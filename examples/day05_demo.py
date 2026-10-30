@@ -33,7 +33,7 @@ class DemoFixer(ModelClient):
             return self.calls(
                 ("read_file", {"path": "pricing/checkout.py", "line_numbers": True}),
                 ("read_file", {"path": "pricing/policy.py"}),
-                ("run_tests", {"entry": "unit"}),
+                ("run_tests", {"targets": []}),
             )
         if self.step == 3:
             result = last_tool_result(messages)
@@ -72,7 +72,7 @@ class DemoFixer(ModelClient):
                         ),
                     },
                 ),
-                ("run_tests", {"entry": "unit"}),
+                ("run_tests", {"targets": []}),
                 ("get_fix_diff", {}),
             )
         if self.step == 5:
@@ -129,7 +129,7 @@ def run_demo(*, output_dir: Path | None = None) -> dict[str, object]:
         fix_config_path=root / "fix-input.example.json",
         runs_dir=Path(tempfile.gettempdir()) / "repoharness-day05-runs",
     )
-    with patch("repoharness.app.ModelClient", return_value=DemoFixer()):
+    with patch("repoharness.tasks.runner.ModelClient", return_value=DemoFixer()):
         runtime = build_runtime(settings)
     fix = runtime.completion_validator
     assert isinstance(fix, FixSession)

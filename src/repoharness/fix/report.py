@@ -39,6 +39,14 @@ def render_report(data: dict[str, Any]) -> str:
     if not data["changed_files"]:
         lines.append("尚无实际修改。")
     lines.extend(["", "## 测试反馈", ""])
+    targets = data["verification"].get("requested_targets", [])
+    lines.extend(
+        [
+            "提交验证范围："
+            + (", ".join(f"`{target}`" for target in targets) if targets else "仓库默认测试"),
+            "",
+        ]
+    )
     for label, key in (("Agent 调用", "test_runs"), ("提交时重新验证", "verification_runs")):
         for test in data[key]:
             lines.append(
@@ -49,14 +57,33 @@ def render_report(data: dict[str, Any]) -> str:
             if test["output"]:
                 # 报告保留输出预览，完整输出留在版本化容器执行工件中。
                 lines.extend(["", "~~~~text", test["output"][:4000], "~~~~", ""])
+            if (test.get("selection") or {}).get("collect_only"):
+                lines.append("  本次仅收集测试名称，没有执行测试，不能作为通过依据。")
     if not data["test_runs"] and not data["verification_runs"]:
         lines.append("测试尚未执行，不代表测试通过。")
+    if runtime := data.get("runtime"):
+        rate = runtime.get("tool_success_rate")
+        formatted = f"{rate:.2%}" if rate is not None else "N/A"
+        lines.extend(
+            [
+                "",
+                "## 运行统计",
+                "",
+                f"- model_rounds：{runtime['rounds']}；tool_calls：{runtime['tool_calls']}；"
+                f"工具调用成功率：{runtime.get('tool_success_count')}/{runtime['tool_calls']}"
+                f"（{formatted}）。",
+            ]
+        )
     lines.extend(["", "## 未解决事项与边界", ""])
     lines.extend(f"- {issue}" for issue in data["unresolved_issues"])
     lines.extend(f"- 补丁约束失败：{issue}" for issue in data["violations"])
+    evaluation = data.get("correctness_evaluation")
+    if isinstance(evaluation, dict):
+        lines.append(f"- 独立评测：{evaluation['status']}；详细结果：{evaluation['report']}。")
+    else:
+        lines.append("- 仅验证所选范围或仓库默认的可见测试，未执行隐藏测试或独立 Evaluator。")
     lines.extend(
         [
-            "- 仅验证可信配置中全部可见测试，未执行隐藏测试或独立 Evaluator。",
             "- 测试通过不能充分证明缺陷完全修好；不能据此声称真实模型修复成功率。",
             "- 补丁供人工检查，本程序不会自动写回原仓库。",
             "",

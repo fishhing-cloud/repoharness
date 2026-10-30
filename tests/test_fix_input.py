@@ -5,7 +5,6 @@ import os
 from dataclasses import replace
 
 import pytest
-
 from repoharness import app
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import ModelResponse
@@ -55,6 +54,7 @@ def settings(tmp_path, issue):
         task_mode="fix",
         fix_config_path=input_file,
         max_completion_corrections=0,
+        auto_environment=False,  # 本组只测输入快照，不启动 Docker 环境准备。
     )
 
 
@@ -127,7 +127,7 @@ def test_missing_and_large_files_fail_with_actionable_messages(tmp_path):
 def test_first_model_request_contains_fixed_input_and_start_command(settings, issue, monkeypatch):
     """用户只说开始，模型首次请求也能取得全部 Issue 信息，不需要重复粘贴正文。"""
     model = ScriptedModel([ModelResponse(content="开始定位问题")])
-    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: model)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: model)
     runtime = app.build_runtime(settings)
     result = runtime.run("开始修复")
     # 此处只核对输入和停止工件，没有编辑或提交，因此不应声称修复完成。
@@ -168,7 +168,7 @@ def test_snapshot_survives_input_file_change_follow_up_and_context_clear(
 ):
     """启动后外部文件变化、聊天和 clear 都不能悄悄换成本次任务的另一份描述。"""
     model = ScriptedModel([ModelResponse(content="处理中") for _ in range(2)])
-    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: model)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: model)
     runtime = app.build_runtime(settings)
     settings.fix_config_path.write_text('{"title":"已在外部改变"}', encoding="utf-8")
     runtime.run("开始修复")
@@ -198,7 +198,7 @@ def test_bad_input_stops_before_model_client_is_constructed(settings, monkeypatc
         """客户端如果被提前构造，立即暴露错误的启动顺序。"""
         raise AssertionError("invalid task must not construct model client")
 
-    monkeypatch.setattr(app, "ModelClient", forbidden)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", forbidden)
     with pytest.raises(ValueError, match="Fix 输入"):
         app.build_runtime(settings)
 

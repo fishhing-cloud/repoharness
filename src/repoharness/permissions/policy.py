@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
-
 from repoharness.contracts import TaskMode, ToolCall, ToolOutput, ToolResult
 from repoharness.execution.config import TaskConfig
+from repoharness.execution.selection import TestSelection, validate_targets
 from repoharness.tools.base import Tool, ToolError
 from repoharness.tools.workspace import match_pattern, resolve_path, validate_pattern
 from repoharness.workspaces.copy_workspace import TaskWorkspace
@@ -124,7 +124,8 @@ class PermissionPolicy(ToolPolicy):
         return tool, arguments
 
     def check_permission(self, name: str, arguments: dict[str, Any]) -> None:
-        """供 before_tool 统一检查任务权限；具体工具只负责参数和实际操作条件。"""
+        """供 before_tool 统一检查任务权限；具体工具只负责参数和实际操作条件。
+        防止越出任务工作区、访问受保护路径的安全检查"""
         if self.mode == "normal" and name not in READ_TOOLS:
             raise ToolError("permission_denied", "normal 模式只允许读取和搜索仓库文件。")
         if name in REVIEW_TOOLS:
@@ -138,9 +139,8 @@ class PermissionPolicy(ToolPolicy):
         if name not in READ_TOOLS | {"edit_file", "run_tests"}:
             raise ToolError("permission_denied", "任务策略未授权该工具。")
         if name == "run_tests":
-            entry = arguments.get("entry")
-            if isinstance(entry, str) and entry not in self.config.tests:
-                raise ToolError("unknown_test_entry", "只能选择可信配置中声明的测试入口。")
+            selection = TestSelection.model_validate(arguments)
+            validate_targets(self.workspace.path, selection.targets)
             return
         raw_path = arguments.get("path")
         if name == "edit_file" and self.mode != "fix":

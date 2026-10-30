@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
-
 from repoharness.contracts import Message, RunResult, ToolCall, ToolResult
 from repoharness.execution.result import ExecutionResult
 from repoharness.review.evidence import EvidenceStore
@@ -181,7 +180,7 @@ class ReviewSession:
             data["runtime"] = {
                 "status": result.status,
                 "rounds": result.rounds,
-                "tool_calls": result.tool_counts,
+                **result.tool_metrics(),
                 "input_tokens": sum(x for x in inputs if x is not None)
                 if inputs and all(x is not None for x in inputs)
                 else None,

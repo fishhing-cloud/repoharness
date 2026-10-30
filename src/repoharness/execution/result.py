@@ -3,6 +3,7 @@
 from typing import Any
 
 from pydantic import BaseModel, Field
+from repoharness.execution.selection import TestSelection
 
 
 class ExecutionResult(BaseModel):
@@ -10,6 +11,7 @@ class ExecutionResult(BaseModel):
 
     entry: str
     argv: list[str] = Field(default_factory=list)
+    selection: TestSelection | None = None
     ok: bool = False
     exit_code: int | None = None
     error_type: str | None = None
@@ -21,3 +23,4 @@ class ExecutionResult(BaseModel):
     container_id: str | None = None
     isolation: dict[str, Any] = Field(default_factory=dict)
     report_path: str = ""
+    reports: dict[str, str] = Field(default_factory=dict)

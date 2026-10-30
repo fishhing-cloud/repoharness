@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from repoharness.filesystem import filesystem_path
 from repoharness.review.schemas import ReviewInput, ReviewSide
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import MAX_READ_BYTES, require_file, resolve_path
@@ -25,7 +26,8 @@ def relative_path(value: str) -> str:
 
 def read_text(root: Path, name: str) -> tuple[bytes, list[str]]:
     """只读取受边界保护的普通 UTF-8 文件，限制大小并保留原始字节用于哈希。"""
-    path = resolve_path(root, relative_path(name))
+    # 评分副本目录较深，统一使用 Windows 扩展路径读取，避免把长路径误记为漏检。
+    path = filesystem_path(resolve_path(root, relative_path(name)))
     require_file(path)
     if path.stat().st_size > MAX_READ_BYTES:
         raise ToolError("review_file_too_large", "文件超过 2 MiB，不能作为本版文本审查证据。")

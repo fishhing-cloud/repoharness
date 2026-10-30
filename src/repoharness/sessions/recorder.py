@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Never
 
 from repoharness.contracts import Message, RunResult, TaskMode, ToolCall, ToolResult
+from repoharness.execution.config import TaskConfig
 from repoharness.sessions.artifacts import atomic_write, write_json
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
@@ -50,9 +51,10 @@ class SessionRecorder:
         self.turn = 0
         self.round = 0
         self._answers: dict[int, str] = {}
+        self.configuration = dict(configuration)
         (self.run_dir / "turns").mkdir(exist_ok=True)  # 初始化turn文件夹
         write_json(
-            self.run_dir / "run-config.json", dict(configuration)
+            self.run_dir / "run-config.json", self.configuration
         )  # 初始化一个run-config.json
         self._save_session("ready", "session_started", [])  # 存当前状态, session.json
         self._record("session_started")  # 记录发生历史, events.jsonl
@@ -71,7 +73,14 @@ class SessionRecorder:
             }
         )
 
-    def _save_session(self, status: str, phase: str, messages: Sequence[Message]) -> None:
+    def _save_session(
+        self,
+        status: str,
+        phase: str,
+        messages: Sequence[Message],
+        *,
+        result: RunResult | None = None,
+    ) -> None:
         """保存当前消息和执行阶段；执行中状态不能冒充已完成，也不代表可自动恢复。"""
         write_json(
             self.run_dir / "session.json",
@@ -85,6 +94,7 @@ class SessionRecorder:
                 "phase": phase,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "messages": export_messages(messages),
+                **(result.tool_metrics() if result is not None else {}),
             },
         )
 
@@ -106,6 +116,13 @@ class SessionRecorder:
             result=result.model_dump(mode="json"),
         )
 
+    def record_environment(self, config: TaskConfig, details: dict[str, Any]) -> None:
+        """环境按需就绪后更新实际执行配置，并记录当时的 turn 和 round。"""
+        self.configuration["execution"] = config.model_dump(mode="json")
+        self.configuration["environment"] = details
+        write_json(self.run_dir / "run-config.json", self.configuration)
+        self._record("environment_" + details["status"], **details)
+
     def finish(self, result: RunResult) -> None:
         """保存最新完整结果和独立逐轮快照，累计回答在 clear 之后仍然保留。"""
         self.round = result.rounds
@@ -119,9 +136,17 @@ class SessionRecorder:
         )
         write_json(self.run_dir / "turns" / f"{self.turn:04d}.json", payload)
         write_json(self.run_dir / "run.json", payload)
-        self._save_session(result.status, "turn_finished", result.messages)
+        self._save_session(result.status, "turn_finished", result.messages, result=result)
         answer = result.final_text or "本轮未产生最终回答，请查看运行状态和事件记录。"
         lines = [f"## 第 {self.turn} 轮", "", f"运行状态：{result.status}", "", answer]
+        rate = f"{result.tool_success_rate:.2%}" if result.tool_success_rate is not None else "N/A"
+        lines.extend(
+            [
+                "",
+                f"模型轮数：{result.rounds}；工具调用：{result.tool_counts}；"
+                f"工具成功：{result.tool_success_count}/{result.tool_counts}（{rate}）。",
+            ]
+        )
         if result.error:
             lines.extend(["", "停止原因：" + result.error])
         self._answers[self.turn] = "\n".join(lines)
@@ -136,5 +161,5 @@ class SessionRecorder:
             "turn_finished",
             status=result.status,
             rounds=result.rounds,
-            tool_calls=result.tool_counts,
+            **result.tool_metrics(),
         )

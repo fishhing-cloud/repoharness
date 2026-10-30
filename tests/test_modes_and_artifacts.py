@@ -5,7 +5,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-
 from repoharness import app
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import ModelResponse, ToolCall, ToolResult
@@ -42,13 +41,14 @@ def settings(tmp_path):
         runs_dir=tmp_path / "runs",
         review_config_path=review,
         fix_config_path=fix_input,
+        auto_environment=False,  # 离线工件测试显式关闭联网准备。
     )
 
 
 def build(monkeypatch, settings, responses):
     """替换模型构造器，其他应用装配、Loop、权限和文件工具都使用真实代码。"""
     model = ScriptedModel(responses)
-    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: model)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: model)
     return app.build_runtime(settings), model
 
 
@@ -172,7 +172,7 @@ def test_failed_tools_and_pairing_are_recorded_before_next_model_call(settings, 
         [
             ModelResponse(
                 tool_calls=[
-                    ToolCall(id="missing", name="read_file", arguments='{"path":"missing.py"}')
+                    ToolCall(id="missing", name="read_file", arguments='{"file_path":"missing.py"}')
                 ],
                 finish_reason="tool_calls",
             ),
@@ -296,8 +296,8 @@ def test_each_tool_is_logged_before_the_next_tool_starts(settings, monkeypatch):
             ModelResponse(
                 finish_reason="tool_calls",
                 tool_calls=[
-                    ToolCall(id="first", name="read_file", arguments='{"path":"sample.py"}'),
-                    ToolCall(id="second", name="read_file", arguments='{"path":"sample.py"}'),
+                    ToolCall(id="first", name="read_file", arguments='{"file_path":"sample.py"}'),
+                    ToolCall(id="second", name="read_file", arguments='{"file_path":"sample.py"}'),
                 ],
             ),
             ModelResponse(content="已读取"),
@@ -321,7 +321,7 @@ def test_each_tool_is_logged_before_the_next_tool_starts(settings, monkeypatch):
     assert not any(item["event"] == "tool_finished" for item in records)
     observations = [item for item in records if item["event"] == "tool_observation"]
     assert [item["tool_call_id"] for item in observations] == ["first", "second"]
-    assert all(item["arguments"] == {"path": "sample.py"} for item in observations)
+    assert all(item["arguments"] == {"file_path": "sample.py"} for item in observations)
     assert all(item["round"] == 1 and item["turn"] == 1 for item in observations)
 
 
@@ -334,8 +334,8 @@ def test_tool_recording_failure_stops_remaining_batch_and_preserves_results(sett
             ModelResponse(
                 finish_reason="tool_calls",
                 tool_calls=[
-                    ToolCall(id="first", name="read_file", arguments='{"path":"sample.py"}'),
-                    ToolCall(id="second", name="read_file", arguments='{"path":"sample.py"}'),
+                    ToolCall(id="first", name="read_file", arguments='{"file_path":"sample.py"}'),
+                    ToolCall(id="second", name="read_file", arguments='{"file_path":"sample.py"}'),
                 ],
             )
         ],
@@ -351,7 +351,8 @@ def test_tool_recording_failure_stops_remaining_batch_and_preserves_results(sett
 
     monkeypatch.setattr(type(workspace), "record", fail_observation)
     result = runtime.run("连续读取")
-    assert result.status == "artifact_error" and result.tool_counts == 1
+    assert result.status == "artifact_error" and result.tool_counts == 2
+    assert result.tool_success_count == 1 and result.tool_success_rate == 0.5
     assert len(model.requests) == 1
     assert [message.tool_call_id for message in result.messages[-2:]] == ["first", "second"]
     assert result.messages[-2].content.model_dump(mode="json")["ok"]
@@ -368,7 +369,7 @@ def test_rounds_follow_model_calls_and_reset_for_new_user_turn(settings, monkeyp
             ModelResponse(
                 finish_reason="tool_calls",
                 tool_calls=[
-                    ToolCall(id="read", name="read_file", arguments='{"path":"sample.py"}')
+                    ToolCall(id="read", name="read_file", arguments='{"file_path":"sample.py"}')
                 ],
             ),
             ModelResponse(content="第一轮回答"),
@@ -450,7 +451,7 @@ def test_all_log_files_export_argument_objects_without_changing_model_messages(
     settings, monkeypatch
 ):
     """事件、过程快照和结果文件格式一致，传给模型的历史仍使用字符串参数。"""
-    raw = '{"path":"sample.py","line_numbers":true}'
+    raw = '{"line_numbers":true,"file_path":"sample.py"}'
     runtime, model = build(
         monkeypatch,
         settings,
@@ -468,7 +469,7 @@ def test_all_log_files_export_argument_objects_without_changing_model_messages(
     for filename in ("session.json", "run.json", "turns/0001.json"):
         data = json.loads((directory / filename).read_text(encoding="utf-8"))
         calls = [call for message in data["messages"] for call in message["tool_calls"]]
-        assert calls[0]["arguments"] == {"path": "sample.py", "line_numbers": True}
+        assert calls[0]["arguments"] == {"file_path": "sample.py", "line_numbers": True}
     original_calls = [call for message in model.requests[1][0] for call in message.tool_calls]
     assert original_calls[0].arguments == raw
     assert (
@@ -491,8 +492,8 @@ def test_model_failure_has_a_round_even_without_a_response(settings, monkeypatch
     "name, raw, expected",
     [
         ("read_file", "{broken", "invalid_arguments"),
-        ("read_file", '{"path":"../manifest.json"}', "permission_denied"),
-        ("read_file", '{"path":"missing.py"}', "file_not_found"),
+        ("read_file", '{"file_path":"../manifest.json"}', "permission_denied"),
+        ("read_file", '{"file_path":"missing.py"}', "file_not_found"),
         ("not_a_tool", "{}", "unknown_tool"),
     ],
 )
@@ -527,11 +528,17 @@ def test_every_tool_failure_has_one_complete_observation(
 
 def test_saved_and_runtime_tool_results_are_both_structured(settings, monkeypatch):
     """真实目录工具经过 Loop，内存、快照和事件都保存对象，不靠反向解析修补。"""
-    runtime, model = build(monkeypatch, settings, [
-        ModelResponse(finish_reason="tool_calls", tool_calls=[
-            ToolCall(id="list", name="list_files", arguments="{}")
-        ]), ModelResponse(content="已查看目录")
-    ])
+    runtime, model = build(
+        monkeypatch,
+        settings,
+        [
+            ModelResponse(
+                finish_reason="tool_calls",
+                tool_calls=[ToolCall(id="list", name="list_files", arguments="{}")],
+            ),
+            ModelResponse(content="已查看目录"),
+        ],
+    )
     result = runtime.run("查看目录")
     assert result.status == "completed"
     directory = run_dir(runtime)

@@ -47,6 +47,9 @@ class AgentRuntime:
         conversation.append_user(prompt)
         rounds = 0
         tool_count = 0
+        # 执行预算仍按实际进入分发器的次数限制；指标包含拒绝和未执行的配对结果。
+        tool_result_count = 0
+        tool_success_count = 0
         completion_corrections = 0
         usages: list[TokenUsage] = []
         seen_ids = {call.id for message in conversation.snapshot() for call in message.tool_calls}
@@ -62,7 +65,8 @@ class AgentRuntime:
                 final_text=text,
                 error=error,
                 rounds=rounds,
-                tool_counts=tool_count,
+                tool_counts=tool_result_count,
+                tool_success_count=tool_success_count,
                 messages=conversation.snapshot(),
                 usages=usages,
             )
@@ -156,6 +160,8 @@ class AgentRuntime:
                             ok=False, error_type="interrupted", output="Execution interrupted."
                         )
                 observations.append((call.id, result))
+                tool_result_count += 1
+                tool_success_count += int(result.ok)
                 # 每个结果返回后立即通知记录器，不能等后续工具执行完才保存。
                 if self.on_tool_result is not None and stopped != "artifact_error":
                     try:

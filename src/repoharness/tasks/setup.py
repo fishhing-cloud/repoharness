@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from repoharness.environments.session import EnvironmentTestRunner, TaskEnvironment
+from repoharness.execution.base import TestRunner
 from repoharness.execution.config import TaskConfig
 from repoharness.execution.docker_cli import DockerCLI
 from repoharness.execution.docker_runner import DockerTestRunner
@@ -58,7 +60,13 @@ def validate_mode(settings: Settings) -> None:
         raise ValueError("fix 模式必须填写 REPOHARNESS_FIX_CONFIG。")
 
 
-def configure_task(settings: Settings, workspace: TaskWorkspace, config: TaskConfig) -> TaskSetup:
+def configure_task(
+    settings: Settings,
+    workspace: TaskWorkspace,
+    config: TaskConfig,
+    *,
+    environment: TaskEnvironment | None = None,
+) -> TaskSetup:
     """按模式只注册可用工具，测试入口存在时才构造 Docker 执行器。"""
     validate_mode(settings)
     tools: list[Tool] = [
@@ -73,16 +81,30 @@ def configure_task(settings: Settings, workspace: TaskWorkspace, config: TaskCon
             tools,
             prompt + " Answer repository questions using read-only tools and natural language.",
         )
-    runner = None
+    runner: TestRunner | None = None
     if config.tests:
-        runner = DockerTestRunner(
-            workspace, config, DockerCLI(settings.docker_backend, settings.wsl_distro)
-        )
+        if environment is None:
+            runner = DockerTestRunner(
+                workspace, config, DockerCLI(settings.docker_backend, settings.wsl_distro)
+            )
+        else:
+            runner = EnvironmentTestRunner(
+                environment,
+                lambda prepared: DockerTestRunner(
+                    workspace,
+                    prepared,
+                    environment.cli_factory(),
+                ),
+            )
         tools.append(RunTestsTool(workspace, runner))
         prompt += (
-            " run_tests selects a configured Docker entry, never a shell command. "
+            " Use run_tests with repository-relative targets you discover yourself. "
+            "Targets can be directories, Python test files or pytest node IDs. "
+            "Use collect_only=true to discover tests without executing them. "
+            "Omitted targets or [] runs project defaults; never pass a shell command. "
             "A failed or missing Docker run is not a passing test. "
-            f"Allowed test entries: {list(config.tests)}."
+            "The environment is prepared automatically on the first execution when enabled. "
+            "Collection success is not evidence that tests passed."
         )
     else:
         prompt += " No test entry is configured. Do not claim tests were run or passed."
@@ -97,8 +119,10 @@ def configure_task(settings: Settings, workspace: TaskWorkspace, config: TaskCon
             " Fix the defect in the fixed issue input, in permitted production files only. "
             "Read code, use run_tests for failure feedback, edit_file for exact changes, "
             "and get_fix_diff to inspect your patch. Never modify tests or task configuration. "
-            "Always call submit_fix before finishing; it reruns ALL configured tests on the "
-            "latest patch. Failed, stale or missing tests cannot prove completion. "
+            "Always call submit_fix before finishing; choose targets explicitly to rerun them "
+            "on the latest patch. Omitted targets or [] uses project defaults. "
+            "Choose relevant regression coverage; describe the tested scope honestly. "
+            "Failed, stale, collected-only or missing tests cannot prove completion. "
             "If submission fails, inspect the returned output, correct code and resubmit. "
             "Report unresolved issues honestly. Hidden tests are not available to you. "
             "Chat messages start the task or clarify constraints; the fixed issue remains the "

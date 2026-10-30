@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from repoharness.execution.config import TaskConfig
+from repoharness.filesystem import filesystem_path
 from repoharness.permissions.policy import check_editable_path
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import resolve_path
@@ -64,7 +65,8 @@ class PatchSnapshot:
         self.manifest = dict(workspace.source_manifest)
         self.base_version = manifest_version(self.manifest)
         self.originals = {
-            name: resolve_path(workspace.path, name).read_bytes() for name in self.manifest
+            name: filesystem_path(resolve_path(workspace.path, name)).read_bytes()
+            for name in self.manifest
         }
         if (
             any(
@@ -87,7 +89,9 @@ class PatchSnapshot:
                 continue
             before = self.originals.get(name)
             after = (
-                resolve_path(self.workspace.path, name).read_bytes() if name in current else None
+                filesystem_path(resolve_path(self.workspace.path, name)).read_bytes()
+                if name in current
+                else None
             )
             if after is not None and hashlib.sha256(after).hexdigest() != current[name]:
                 raise ToolError("workspace_changed", "生成补丁期间文件变化，请重新读取当前 diff。")

@@ -42,7 +42,7 @@ class DemoReviewer(ModelClient):
                 ("read_review_file", {"side": "base", "path": "pricing/checkout.py"}),
             ]
             if self.run_docker:
-                actions.append(("run_tests", {"entry": "unit"}))
+                actions.append(("run_tests", {"targets": []}))
             return self.calls(*actions)
         if self.step in {4, 5}:
             evidence = []
@@ -121,7 +121,7 @@ def run_demo(*, run_docker: bool = True, output_dir: Path | None = None) -> dict
         runs_dir=Path(tempfile.gettempdir()) / "repoharness-day04-runs",
     )
     # 仅演示时替换模型构造器，应用接口、Loop 和工具都使用真实实现。
-    with patch("repoharness.app.ModelClient", return_value=DemoReviewer(run_docker)):
+    with patch("repoharness.tasks.runner.ModelClient", return_value=DemoReviewer(run_docker)):
         runtime = build_runtime(settings)
     review = runtime.completion_validator
     assert isinstance(review, ReviewSession)

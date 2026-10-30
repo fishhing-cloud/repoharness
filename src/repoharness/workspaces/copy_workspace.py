@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from repoharness.filesystem import filesystem_path as _filesystem_path
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import IGNORED_DIRS, private_name, validate_workspace
 
@@ -27,6 +28,7 @@ def _scan_failure(error: OSError) -> None:
 
 def file_manifest(root: Path) -> dict[str, str]:
     """哈希可进入任务的普通文件；拒绝复制链接、设备、秘密配置和缓存。"""
+    root = _filesystem_path(root)
     result: dict[str, str] = {}
     total = visited = 0
     for directory, subdirs, names in os.walk(root, followlinks=False, onerror=_scan_failure):
@@ -95,19 +97,19 @@ def create_workspace(source: Path, runs_dir: Path) -> TaskWorkspace:
     original = file_manifest(source)
     run_dir = runs_dir / uuid4().hex
     work = run_dir / "workspace"
-    work.mkdir(parents=True, exist_ok=False)
+    _filesystem_path(work).mkdir(parents=True, exist_ok=False)
     for relative in original:
-        origin = source / relative
+        origin = _filesystem_path(source / relative)
         # 每次复制前重查链接，防止把链接目标误当作任务文件。
-        if origin.is_symlink() or not origin.resolve().is_relative_to(source):
+        if origin.is_symlink() or not origin.resolve().is_relative_to(_filesystem_path(source)):
             raise ToolError("workspace_changed", "源仓库在复制期间变化，请重新创建任务。")
-        target = work / relative
+        target = _filesystem_path(work / relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(origin, target, follow_symlinks=False)
     if file_manifest(work) != original or file_manifest(source) != original:
         raise ToolError("workspace_changed", "源仓库在复制期间变化，副本未通过一致性检查。")
     task = TaskWorkspace(source, work, run_dir, original)
-    (run_dir / "manifest.json").write_text(
+    _filesystem_path(run_dir / "manifest.json").write_text(
         json.dumps(
             {
                 "source": str(source),

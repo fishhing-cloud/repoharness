@@ -31,14 +31,12 @@ def test_search_returns_file_and_line_but_skips_secrets_and_build_dirs(tmp_path)
     (tmp_path / "node_modules" / "ignored.txt").write_text("needle", encoding="utf-8")
     result = execute(SearchTextTool(tmp_path), {"query": "needle"})
     assert result.ok
-    assert result.output["matches"] == [
-        {"path": "sample.py", "line": 2, "text": "needle = 1"}
-    ]
+    assert result.output["matches"] == [{"path": "sample.py", "line": 2, "text": "needle = 1"}]
 
 
 def test_all_file_tools_reject_escape(tmp_path):
     for tool in (ListFilesTool(tmp_path), ReadFileTool(tmp_path), SearchTextTool(tmp_path)):
-        arguments = {"path": ".."}
+        arguments = {"file_path" if isinstance(tool, ReadFileTool) else "path": ".."}
         if tool.definition.name == "search_text":
             arguments["query"] = "anything"
         assert execute(tool, arguments).error_type == "permission_denied"
@@ -47,7 +45,7 @@ def test_all_file_tools_reject_escape(tmp_path):
 def test_secret_file_cannot_be_read_or_searched_explicitly(tmp_path):
     (tmp_path / ".env").write_text("actual-secret", encoding="utf-8")
     for tool in (ReadFileTool(tmp_path), SearchTextTool(tmp_path)):
-        arguments = {"path": ".env"}
+        arguments = {"file_path" if isinstance(tool, ReadFileTool) else "path": ".env"}
         if tool.definition.name == "search_text":
             arguments["query"] = "actual"
         assert execute(tool, arguments).error_type == "permission_denied"

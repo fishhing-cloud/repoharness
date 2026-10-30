@@ -1,23 +1,19 @@
 """Interactive application: configure once, then talk to one agent session."""
 
 import json
-import tempfile
 from pathlib import Path
 
 from repoharness.context.conversation import Conversation
-from repoharness.contracts import RunResult, RuntimeConfig, ToolCall, ToolResult
-from repoharness.execution.config import TaskConfig, load_task_config
+from repoharness.contracts import ToolCall, ToolResult
+from repoharness.environments.schemas import EnvironmentError
 from repoharness.fix.session import FixSession
-from repoharness.models.model_client import ModelClient
 from repoharness.permissions.policy import PermissionPolicy
 from repoharness.review.session import ReviewSession
 from repoharness.runtime.loop import AgentRuntime
-from repoharness.sessions.recorder import SessionRecorder
 from repoharness.settings import Settings, load_settings
-from repoharness.tasks.setup import configure_task, validate_mode
+from repoharness.tasks.runner import build_task_session
 from repoharness.tools.base import ToolError
 from repoharness.tools.registry import ToolRegistry
-from repoharness.workspaces.copy_workspace import create_workspace
 
 
 def show_tool_result(call: ToolCall, result: ToolResult) -> None:
@@ -38,82 +34,11 @@ def show_tool_result(call: ToolCall, result: ToolResult) -> None:
 
 
 def build_runtime(settings: Settings) -> AgentRuntime:
-    """创建副本并装配任务能力和公共记录器，三种模式共用同一个 AgentRuntime。"""
-    validate_mode(settings)  # 创建副本之前显示校验模式
-    task_config = (
-        TaskConfig()
-        if settings.task_mode == "normal"
-        else load_task_config(settings.task_config_path)
-    )
-    workspace = create_workspace(
-        settings.workspace, settings.runs_dir or Path(tempfile.gettempdir()) / "repoharness-runs"
-    )
-    # 返回 tool、prompt、review/fix；不同 mode 的这些值统一放在 task 中。
-    task = configure_task(settings, workspace, task_config)
-    policy = PermissionPolicy(workspace, settings.task_mode, task_config)
-    tools = ToolRegistry(task.tools, policy=policy)
-    model = ModelClient(
-        api_format=settings.api_format,
-        api_key=settings.api_key,
-        model=settings.model,
-        base_url=settings.base_url,
-    )
-    config = RuntimeConfig(
-        max_rounds=settings.max_rounds,
-        max_tool_calls=settings.max_tool_calls,
-        max_completion_corrections=settings.max_completion_corrections,
-    )
-    recorder = SessionRecorder(
-        workspace,
-        settings.task_mode,
-        {
-            "task_mode": settings.task_mode,
-            "model": settings.model,
-            "api_format": settings.api_format,
-            "model_client_type": type(model).__name__,
-            "runtime": config.model_dump(),
-            "tools": [tool.name for tool in tools.definitions()],
-            "execution": task_config.model_dump(mode="json")
-            if settings.task_mode != "normal"
-            else None,
-        },
-    )
-
-    def observe(call: ToolCall, result: ToolResult) -> None:
-        """先保存公共工具记录，再让当前任务接收真实测试结果，最后显示预览。"""
-        recorder.observe_tool(call, result)
-        if task.review is not None:
-            task.review.observe_tool(call, result)
-        if task.fix is not None:
-            task.fix.observe_tool(call, result)
-        show_tool_result(call, result)
-
-    def finish(result: RunResult) -> None:
-        """先保存任务报告和补丁，再保存公共结果；工件失败不能标记成功。"""
-        if task.review is not None:
-            try:
-                task.review.finish(result)
-            except (OSError, ValueError):
-                result.status = "artifact_error"
-                result.error = "审查报告保存失败，请检查结果目录。"
-        if task.fix is not None:
-            try:
-                task.fix.finish(result)
-            except (OSError, ValueError, ToolError):
-                result.status = "artifact_error"
-                result.error = "修复补丁或报告保存失败，请检查结果目录与副本。"
-        recorder.finish(result)
-
-    return AgentRuntime(
-        model,
-        tools,
-        system_prompt=task.system_prompt,
-        config=config,
-        on_tool_result=observe,
-        completion_validator=task.review or task.fix,
-        on_run_finished=finish,
-        on_checkpoint=recorder.checkpoint,
-    )
+    """日常入口委托公共任务工厂，不装配数据集和评测器。"""
+    return build_task_session(
+        settings,
+        on_tool_result=show_tool_result,
+    ).runtime
 
 
 def chat(runtime: AgentRuntime) -> int:
@@ -160,7 +85,7 @@ def main(project_dir: Path | None = None) -> int:
         # api_key,workspace,model，base_url，max_rounds,max_tool_calls...
         runtime = build_runtime(settings)
         # model,tools,system_prompt,config,on_tool_result...
-    except (ValueError, ToolError, OSError) as error:
+    except (ValueError, ToolError, OSError, EnvironmentError) as error:
         print(f"配置提示：{error}")
         return 2
     print(f"RepoHarness | 协议：{settings.api_format} | 模型：{settings.model}")

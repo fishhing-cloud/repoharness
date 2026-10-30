@@ -1,5 +1,22 @@
 # RepoHarness
 
+日常工作运行 **main.py**，独立数据集评测运行 **benchmark.py**；三个工作模式仍为
+normal / review / fix。环境在需要执行测试时自动准备，评测结果保存于独立目录。
+配置、源码阅读顺序和两类入口的边界见 [工作与评测说明](docs/work-and-benchmark.md)。
+
+Review 的 8 个开发任务、固定公开数据来源、人工/模型辅助评分与环境选项已接入同一入口。
+Fix 使用 `benchmark-fix.json`，Review 使用 `benchmark-review.json`；见
+[Review 数据与评测说明](docs/review-benchmark.md)、[指标计算与模块对应](docs/review-metrics-and-layout.md)。Review 使用问题匹配指标，不使用 Fix 的 F2P/P2P。
+
+评测在整轮完成且环境/评分正常后生成 summary.md，展示 F2P/P2P、任务成功率、模型轮数、
+工具调用数、工具成功率与实际 usage；故障和中断保留 JSON。详见 [指标说明](docs/evaluation-metrics.md)。
+
+模型现在通过 targets 自主选择公开测试，collect_only 可收集 pytest 测试名称；提交时重新测试
+当前补丁，独立隐藏评分保持固定。详见 [自主测试与配置可见性](docs/autonomous-testing.md)。
+
+Fix 环境自动准备与独立 F2P/P2P 评测的使用方法见 [环境与评测说明](docs/fix-environments.md)。
+仍直接运行 `main.py`；环境在首次测试时准备，benchmark run 则在调用 Agent 前准备。
+
 第一版是一个可以直接运行的交互式 Coding Agent：输入任务，模型自主选择工具，读取工具结果后继续行动，直到给出回答。执行路径沿用 learn-claude-code 的模型—工具—观察结果循环。
 
 ## 怎么用
@@ -40,7 +57,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 - 模型：OpenAI-compatible 与 Anthropic 两种 SDK 格式；离线脚本模型仅用于测试与明确标注的演示。
 - 基础保护：共享路径边界、具体参数反馈、文件失败分类、输出/扫描限额、轮数和工具调用上限。
 - 任务副本：每次启动复制目标仓库，原目录不作为 Agent 的写入目标。
-- 编辑与验证：Review/Fix 权限、唯一匹配 edit_file、固定入口的 Docker run_tests。
+- 编辑与验证：Review/Fix 权限、唯一匹配 edit_file、可自主选择目标的 Docker run_tests。
 
 默认 normal 模式用于只读查询与代码解释；review 用于固定版本审查；fix 可编辑获准生产文件。测试在 Docker 临时副本中运行，不回写原仓库。固定版本 PR Review、代码证据与结构化报告已接入；Fix 完成校验与 Patch 导出已接入；上下文压缩和持久化恢复仍在后续计划中。
 
@@ -88,7 +105,7 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 
 normal 不读取审查输入或测试配置，也不构造 Docker 执行器。review 必须设置
 REPOHARNESS_REVIEW_CONFIG。normal/fix 会忽略留在 .env 中的审查配置，不会隐式切换模式。
-review/fix 仅在可信任务配置声明测试入口时提供 run_tests。
+review/fix 在发现仓库测试框架或有可信测试配置时提供 run_tests。
 
 所有模式在代码副本之外保存 run-config.json、events.jsonl、session.json、run.json、
 result.md 和 turns/逐轮结果。后续回答及 clear 不删除已完成轮次，result.md 累计展示各轮回答。
@@ -101,7 +118,7 @@ Review 另有输入、证据、findings.json 和 report.md；Fix 另有 patch.di
 ## 第五天：完整小型修复
 
 依然直接运行 main.py。在 .env 中选择 fix、设置任务仓库、可信测试配置，以及 REPOHARNESS_FIX_CONFIG=fix-input.example.json 后，输入“开始修复”。
-新增 get_fix_diff 和 submit_fix；提交时重新运行配置中的全部可见测试，失败反馈返回模型继续修正。
+新增 get_fix_diff 和 submit_fix；提交时重跑模型选择或仓库默认的测试范围，失败反馈返回模型继续修正。
 启动时加载并校验 Issue 文件，保存 fix-input.json；后续聊天用于启动和补充约束。完成检查核对最新补丁版本，最后生成 patch.diff、fix-result.json 和修复报告；不自动写回原仓库。
 
 [第五天使用与源码说明](docs/day05-fix.md) · [工程验收记录](docs/day05-validation.md)

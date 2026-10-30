@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from repoharness.contracts import ToolDefinition
+from repoharness.filesystem import filesystem_path, normal_path
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import IGNORED_DIRS, private_name, resolve_path, validate_workspace
 
@@ -39,12 +40,13 @@ class ListFilesTool:
         """过滤并排序目录条目，只有确实存在下一页时才标记截断。"""
         args = ListFilesArgs.model_validate(arguments)
         directory = resolve_path(self.workspace, args.path)
-        if not directory.exists():
+        if not filesystem_path(directory).exists():
             raise FileNotFoundError
-        if not directory.is_dir():
+        if not filesystem_path(directory).is_dir():
             raise NotADirectoryError
         candidates = []
-        for index, candidate in enumerate(directory.iterdir()):
+        for index, disk_path in enumerate(filesystem_path(directory).iterdir()):
+            candidate = normal_path(disk_path)
             if index >= 10000:
                 raise ToolError("scan_limit", "单个目录超过 10000 个条目，请选择更小的子目录。")
             if candidate.name.casefold() in IGNORED_DIRS or private_name(candidate.name):
@@ -53,12 +55,12 @@ class ListFilesTool:
                 resolved = resolve_path(self.workspace, str(candidate))
             except (PermissionError, OSError):
                 continue
-            if not resolved.exists():
+            if not filesystem_path(resolved).exists():
                 continue
             candidates.append(
                 {
                     "path": candidate.relative_to(self.workspace).as_posix(),
-                    "type": "directory" if resolved.is_dir() else "file",
+                    "type": "directory" if filesystem_path(resolved).is_dir() else "file",
                 }
             )
         candidates.sort(key=lambda entry: entry["path"])

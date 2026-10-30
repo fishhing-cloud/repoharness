@@ -8,6 +8,7 @@ from uuid import uuid4
 from repoharness.execution.config import TaskConfig
 from repoharness.execution.docker_cli import DockerCLI
 from repoharness.execution.result import ExecutionResult
+from repoharness.execution.selection import TestSelection, selected_entry
 from repoharness.tools.base import ToolError
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
@@ -25,9 +26,11 @@ class DockerTestRunner:
         self.config = config
         self.cli = cli or DockerCLI()
 
-    def create_arguments(self, name: str, image_id: str, spec_path: str) -> list[str]:
+    def create_arguments(
+        self, name: str, image_id: str, spec_path: str, reports_path: str | None = None
+    ) -> list[str]:
         """集中构造容器约束；只有任务副本和本次命令配置以只读方式挂载。"""
-        return [
+        arguments = [
             "create",
             "--name",
             name,
@@ -45,7 +48,7 @@ class DockerTestRunner:
             "--ulimit=nofile=256:256",
             "--log-driver=none",
             "--tmpfs=/tmp:rw,nosuid,nodev,size=64m,mode=1777",
-            "--tmpfs=/work:rw,nosuid,nodev,size=128m,mode=1777",
+            f"--tmpfs=/work:rw,nosuid,nodev,size={self.config.work_mb}m,mode=1777",
             "--mount",
             "type=bind,source="
             + self.cli.mount_path(self.workspace.path)
@@ -57,6 +60,10 @@ class DockerTestRunner:
             "-I",
             "/opt/repoharness/container_entry.py",
         ]
+        if reports_path is not None:
+            # 仅评测请求报告时增加专用写入目录，绝不把仓库或可信配置改为可写挂载。
+            arguments[1:1] = ["--mount", "type=bind,source=" + reports_path + ",target=/reports"]
+        return arguments
 
     def _attach(self, name: str, timeout: int) -> tuple[str, bool, bool]:
         """有限内存读取容器输出；超时先杀容器，再结束本地附着进程。"""
@@ -67,16 +74,19 @@ class DockerTestRunner:
             shell=False,
         )
         captured = bytearray()
+        tail = bytearray()
         total = 0
 
         def consume() -> None:
-            """持续排空输出管道，只保留前缀，避免测试大量打印耗尽宿主内存。"""
+            """持续排空管道，有界保存开头与末尾，避免长日志挤掉最终错误。"""
             nonlocal total
             assert process.stdout is not None
             while chunk := process.stdout.read(8192):
                 total += len(chunk)
                 if len(captured) < OUTPUT_BYTES:
                     captured.extend(chunk[: OUTPUT_BYTES - len(captured)])
+                tail.extend(chunk)
+                del tail[: max(0, len(tail) - OUTPUT_BYTES // 2)]
 
         reader = threading.Thread(target=consume, daemon=True)
         reader.start()
@@ -102,6 +112,9 @@ class DockerTestRunner:
             if process.stdout is not None:
                 process.stdout.close()
         output = bytes(captured)
+        if total > OUTPUT_BYTES:
+            marker = b"\n... [middle output truncated] ...\n"
+            output = output[: OUTPUT_BYTES - len(marker) - len(tail)] + marker + bytes(tail)
         # WSL 的启动通知可能是 UTF-16；它不是测试输出，去掉已识别的通知前缀。
         if self.cli.wsl and output.startswith(b"w\x00s\x00l\x00:"):
             boundary = output.find(b"\n\x00")
@@ -109,13 +122,22 @@ class DockerTestRunner:
                 output = output[boundary + 2 :]
         return output.decode("utf-8", errors="replace"), total > OUTPUT_BYTES, timed_out
 
-    def execute(self, entry_name: str) -> ExecutionResult:
-        """执行一个已声明入口，报告环境失败/断言失败/超时，绝不回退宿主执行。"""
+    def execute(
+        self, entry_name: str, *, selection: TestSelection | None = None
+    ) -> ExecutionResult:
+        """按可信入口执行；结构化目标只能改变测试范围，保留隔离、版本绑定和工件。"""
         entry = self.config.tests.get(entry_name)
         if entry is None:
             raise ToolError("unknown_test_entry", "该测试入口未配置。")
+        if selection is not None:
+            entry = selected_entry(self.workspace.path, entry, selection)
         version = self.workspace.version()
-        result = ExecutionResult(entry=entry_name, argv=list(entry.argv), workspace_version=version)
+        result = ExecutionResult(
+            entry=entry_name,
+            argv=list(entry.argv),
+            selection=selection.model_copy(deep=True) if selection is not None else None,
+            workspace_version=version,
+        )
         # 工件按任务内序号命名；容器仍使用全局唯一名称，避免不同任务冲突。
         name = "repoharness-" + uuid4().hex
         number = 1
@@ -134,6 +156,7 @@ class DockerTestRunner:
             except FileExistsError:
                 number += 1
         creation_attempted = False
+        artifacts = report.with_name(report.stem + "-artifacts")
         try:
             try:
                 self.cli.run(["info", "--format", "{{.OSType}}"])
@@ -150,7 +173,13 @@ class DockerTestRunner:
                     "image_unavailable", "测试镜像不存在，请先构建可信镜像；任务中不会联网拉取。"
                 ) from error
             # 同一份工件只读挂载为容器入口需要的 spec.json，不再另写 -spec 文件。
-            args = self.create_arguments(name, result.image_id, self.cli.mount_path(report))
+            reports_path = None
+            if self.config.reports:
+                artifacts.mkdir()
+                reports_path = self.cli.mount_path(artifacts)
+            args = self.create_arguments(
+                name, result.image_id, self.cli.mount_path(report), reports_path
+            )
             creation_attempted = True
             result.container_id = self.cli.run(args).stdout.strip()
             result.output, result.output_truncated, result.timed_out = self._attach(
@@ -188,6 +217,15 @@ class DockerTestRunner:
                 else None
             )
             result.ok = result.error_type is None
+            if (
+                selection is not None
+                and result.exit_code == 5
+                and not result.timed_out
+                and ("pytest" in entry.argv[:3] or entry.argv[0].endswith("/pytest"))
+            ):
+                result.ok, result.error_type = False, "no_tests_collected"
+            if result.exit_code == 120 and "REPOHARNESS_ENVIRONMENT_ERROR:" in result.output:
+                result.ok, result.error_type = False, "runtime_environment_failed"
             if self.workspace.version() != version:
                 result.ok, result.error_type = False, "stale_test_result"
             if not self.workspace.original_unchanged():
@@ -209,6 +247,20 @@ class DockerTestRunner:
                         result.ok, result.error_type = False, "container_cleanup_failed"
                 except ToolError:
                     result.ok, result.error_type = False, "container_cleanup_failed"
+            # 报告是仓库代码产生的不可信数据，拒绝链接和超大文件。
+            for filename in self.config.reports:
+                path = artifacts / filename
+                try:
+                    if path.is_symlink() or not path.resolve().is_relative_to(artifacts.resolve()):
+                        raise ValueError("报告路径越界")
+                    if path.is_file():
+                        if path.stat().st_size > 2 * 1024 * 1024:
+                            raise ValueError("报告超过2 MiB上限")
+                        result.reports[filename] = str(path)
+                    elif result.ok:
+                        result.ok, result.error_type = False, "missing_test_report"
+                except (OSError, ValueError):
+                    result.ok, result.error_type = False, "invalid_test_report"
             # 完成容器清理后，在原工件中补齐结果；失败和取消也保留同一份记录。
             report.write_text(result.model_dump_json(indent=2), encoding="utf-8")
         return result

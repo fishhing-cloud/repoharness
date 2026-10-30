@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
+from repoharness.filesystem import filesystem_path, normal_path
 from repoharness.tools.base import ToolError
 
 IGNORED_DIRS = {
@@ -59,11 +60,12 @@ def resolve_path(workspace: Path, relative: str) -> Path:
 
 def require_file(path: Path) -> None:
     """只允许读取普通文件，避免将目录、管道或设备当成代码文本打开。"""
-    mode = path.stat().st_mode
+    mode = filesystem_path(path).stat().st_mode
     if stat.S_ISDIR(mode):
         raise IsADirectoryError
     if not stat.S_ISREG(mode):
         raise ToolError("unsupported_file", "该路径不是普通文件，请选择代码或文本文件。")
+
 
 def validate_pattern(pattern: str) -> str:
     """把模式统一为相对路径，拒绝空模式、绝对路径和父目录跳转。"""
@@ -96,17 +98,19 @@ def _walk_error(error: OSError) -> None:
 
 def iter_files(workspace: Path, path: Path) -> Iterator[Path]:
     """稳定遍历可见普通文件，并限制条目数和耗时；不跟随符号链接目录。"""
-    if path.is_file():
+    if filesystem_path(path).is_file():
         require_file(path)
         yield path
         return
-    if not path.exists():
+    if not filesystem_path(path).exists():
         raise FileNotFoundError
-    if not path.is_dir():
+    if not filesystem_path(path).is_dir():
         raise NotADirectoryError
     visited = 0
     deadline = monotonic() + MAX_SCAN_SECONDS
-    for root, directories, filenames in os.walk(path, followlinks=False, onerror=_walk_error):
+    for root, directories, filenames in os.walk(
+        filesystem_path(path), followlinks=False, onerror=_walk_error
+    ):
         visited += len(directories) + len(filenames) + 1
         if visited > MAX_SCAN_ENTRIES or monotonic() > deadline:
             raise ToolError("scan_limit", "目录扫描达到条目或时间上限，请缩小 path 范围。")
@@ -124,10 +128,8 @@ def iter_files(workspace: Path, path: Path) -> Iterator[Path]:
             if monotonic() > deadline:
                 raise ToolError("scan_limit", "目录扫描达到时间上限，请缩小 path 范围。")
             try:
-                candidate = resolve_path(workspace, str(Path(root) / name))
+                candidate = resolve_path(workspace, str(normal_path(Path(root) / name)))
             except (PermissionError, OSError):
                 continue
-            if candidate.is_file():
+            if filesystem_path(candidate).is_file():
                 yield candidate
-
-

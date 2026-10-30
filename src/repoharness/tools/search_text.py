@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from repoharness.contracts import ToolDefinition
+from repoharness.filesystem import filesystem_path
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import (
     iter_files,
@@ -73,7 +74,7 @@ class SearchTextTool:
                     break
                 scanned += 1
                 try:
-                    with file.open("rb") as stream:
+                    with filesystem_path(file).open("rb") as stream:
                         raw = stream.read(MAX_SEARCH_BYTES + 1)
                     if len(raw) > MAX_SEARCH_BYTES:
                         raise ToolError(
@@ -83,7 +84,7 @@ class SearchTextTool:
                         raise ToolError("not_text_file", "文件包含 NUL 字符，请搜索普通源码文本。")
                     text = raw.decode("utf-8-sig")
                 except (OSError, UnicodeError, ToolError) as error:
-                    if path.is_file():
+                    if filesystem_path(path).is_file():
                         raise
                     reason = (
                         error.error_type if isinstance(error, ToolError) else type(error).__name__

@@ -4,7 +4,6 @@ import json
 
 import pytest
 from pydantic import BaseModel, ConfigDict
-
 from repoharness.contracts import ToolCall, ToolDefinition, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.permissions.policy import PermissionPolicy, ToolPolicy
@@ -164,9 +163,9 @@ def task(tmp_path):
     "arguments, expected",
     [
         ("{", "invalid_arguments"),
-        ('{"path":"missing.py"}', "file_not_found"),
-        ('{"path":"../manifest.json"}', "permission_denied"),
-        ('{"path":"app.py"}', None),
+        ('{"file_path":"missing.py"}', "file_not_found"),
+        ('{"file_path":"../manifest.json"}', "permission_denied"),
+        ('{"file_path":"app.py"}', None),
     ],
 )
 def test_task_policy_only_converts_results_without_duplicate_audit(task, arguments, expected):
@@ -191,7 +190,7 @@ def test_policy_result_conversion_is_independent_of_event_storage(task, monkeypa
     monkeypatch.setattr(type(task), "record", failed_record)
     path = "../manifest.json" if deny else "app.py"
     result = registry.execute(
-        ToolCall(id="one", name="read_file", arguments=json.dumps({"path": path}))
+        ToolCall(id="one", name="read_file", arguments=json.dumps({"file_path": path}))
     )
     assert result.ok == (not deny)
     assert result.error_type == ("permission_denied" if deny else None)

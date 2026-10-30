@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -22,8 +23,9 @@ class Settings:
     api_format: ApiFormat
     model: str
     base_url: str
-    max_rounds: int = 32
-    max_tool_calls: int = 64
+    max_output_tokens: int = 8192
+    max_rounds: int = 64
+    max_tool_calls: int = 128
     task_mode: TaskMode = "normal"
     runs_dir: Path | None = None
     task_config_path: Path | None = None
@@ -32,6 +34,45 @@ class Settings:
     review_config_path: Path | None = None
     max_completion_corrections: int = 2
     fix_config_path: Path | None = None
+    auto_environment: bool = True
+    environment_config: Path | None = None
+    environment_cache: Path | None = None
+
+
+@dataclass(frozen=True)
+class ModelSettings:
+    """工作与评测共用模型连接设置，密钥仅在宿主内存中使用。"""
+
+    api_key: str = field(repr=False)
+    api_format: ApiFormat
+    model: str
+    base_url: str
+    max_output_tokens: int = 8192
+
+
+def load_model_settings(
+    project_dir: Path, *, values: Mapping[str, str | None] | None = None
+) -> ModelSettings:
+    """只校验模型连接，不要求工作目录、工作模式或 Issue 文件。"""
+    values = dotenv_values(project_dir / ".env") if values is None else values
+
+    def get(name: str) -> str:
+        """进程设置覆盖文件设置；不向日志导出完整配置。"""
+        return (os.getenv(name) or values.get(name) or "").strip()
+
+    api_format = get("REPOHARNESS_API_FORMAT").lower()
+    if api_format not in {"openai", "anthropic"}:
+        raise ValueError("请在 .env 中显式填写 REPOHARNESS_API_FORMAT=openai 或 anthropic。")
+    api_key = get("REPOHARNESS_API_KEY")
+    if not api_key:
+        raise ValueError("请打开项目根目录的 .env，填写 REPOHARNESS_API_KEY。")
+    model, base_url = get("REPOHARNESS_MODEL"), get("REPOHARNESS_BASE_URL")
+    if not model or not base_url:
+        raise ValueError("请填写 REPOHARNESS_MODEL 和 REPOHARNESS_BASE_URL。")
+    output_tokens = int(get("REPOHARNESS_MAX_OUTPUT_TOKENS") or "8192")
+    if output_tokens <= 0:
+        raise ValueError("REPOHARNESS_MAX_OUTPUT_TOKENS 必须大于零")
+    return ModelSettings(api_key, cast(ApiFormat, api_format), model, base_url, output_tokens)
 
 
 def load_settings(project_dir: Path) -> Settings:
@@ -42,13 +83,7 @@ def load_settings(project_dir: Path) -> Settings:
         """读取显式进程设置，其次使用本项目配置和给定默认值。"""
         return os.getenv(name) or values.get(name) or default
 
-    api_format = get("REPOHARNESS_API_FORMAT").strip().lower()
-    if api_format not in {"openai", "anthropic"}:
-        raise ValueError("请在 .env 中显式填写 REPOHARNESS_API_FORMAT=openai 或 anthropic。")
-    # Keep the user's generic key name; accept the old Qwen key for compatibility.
-    api_key = get("REPOHARNESS_API_KEY").strip()
-    if not api_key:
-        raise ValueError("请打开项目根目录的.env，填写 REPOHARNESS_API_KEY。")
+    connection = load_model_settings(project_dir, values=values)
     workspace = Path(get("REPOHARNESS_WORKSPACE", ".")).expanduser()
     if not workspace.is_absolute():
         workspace = project_dir / workspace
@@ -56,16 +91,10 @@ def load_settings(project_dir: Path) -> Settings:
     if not workspace.is_dir():
         raise ValueError("REPOHARNESS_WORKSPACE 必须指向一个已存在的文件夹。")
     limits = RuntimeConfig(
-        max_rounds=int(get("REPOHARNESS_MAX_ROUNDS", "32")),
-        max_tool_calls=int(get("REPOHARNESS_MAX_TOOL_CALLS", "64")),
+        max_rounds=int(get("REPOHARNESS_MAX_ROUNDS", "64")),
+        max_tool_calls=int(get("REPOHARNESS_MAX_TOOL_CALLS", "128")),
         max_completion_corrections=int(get("REPOHARNESS_MAX_COMPLETION_CORRECTIONS", "2")),
     )
-    model = get("REPOHARNESS_MODEL").strip()
-    if not model:
-        raise ValueError("Anthropic 格式需要在 REPOHARNESS_MODEL 中填写服务支持的模型名称。")
-    base_url = get("REPOHARNESS_BASE_URL").strip()
-    if not base_url:
-        raise ValueError("请在 .env 中显式填写 REPOHARNESS_BASE_URL。")
     mode = get("REPOHARNESS_TASK_MODE", "normal").strip().lower()
     if mode not in {"normal", "review", "fix"}:
         raise ValueError("REPOHARNESS_TASK_MODE 必须是 normal、review 或 fix")
@@ -73,7 +102,10 @@ def load_settings(project_dir: Path) -> Settings:
     if backend not in {"auto", "native", "wsl"}:
         raise ValueError("REPOHARNESS_DOCKER_BACKEND 必须是 auto、native 或 wsl")
     runs_dir = Path(
-        get("REPOHARNESS_RUNS_DIR", str(Path(tempfile.gettempdir()) / "repoharness-runs"))
+        get(
+            "REPOHARNESS_RUNS_DIR",
+            str(Path(tempfile.gettempdir()) / "repoharness-runs"),
+        )
     ).expanduser()
     if not runs_dir.is_absolute():
         runs_dir = project_dir / runs_dir
@@ -95,14 +127,26 @@ def load_settings(project_dir: Path) -> Settings:
         fix_path = project_dir / fix_path
     if mode == "fix" and fix_path is None:
         raise ValueError("fix 模式必须填写 REPOHARNESS_FIX_CONFIG。")
+    auto_value = get("REPOHARNESS_AUTO_ENV", "1").strip().lower()
+    if auto_value not in {"0", "1", "true", "false"}:
+        raise ValueError("REPOHARNESS_AUTO_ENV 必须为 1 或 0")
+    environment_value = get("REPOHARNESS_ENVIRONMENT_CONFIG").strip()
+    environment_path = Path(environment_value).expanduser() if environment_value else None
+    if environment_path is not None and not environment_path.is_absolute():
+        environment_path = project_dir / environment_path
+    cache_value = get("REPOHARNESS_ENV_CACHE").strip()
+    cache_path = Path(cache_value).expanduser() if cache_value else None
+    if cache_path is not None and not cache_path.is_absolute():
+        cache_path = project_dir / cache_path
     return Settings(
-        api_key=api_key,
+        api_key=connection.api_key,
         workspace=workspace,
-        model=model,
-        base_url=base_url,
+        model=connection.model,
+        base_url=connection.base_url,
+        max_output_tokens=connection.max_output_tokens,
         max_rounds=limits.max_rounds,
         max_tool_calls=limits.max_tool_calls,
-        api_format=cast(ApiFormat, api_format),
+        api_format=connection.api_format,
         task_mode=cast(TaskMode, mode),
         runs_dir=runs_dir.resolve(),
         task_config_path=config_path.resolve() if config_path else None,
@@ -111,4 +155,7 @@ def load_settings(project_dir: Path) -> Settings:
         review_config_path=review_path.resolve() if review_path else None,
         fix_config_path=fix_path.resolve() if fix_path else None,
         max_completion_corrections=limits.max_completion_corrections,
+        auto_environment=auto_value in {"1", "true"},
+        environment_config=environment_path,
+        environment_cache=cache_path,
     )

@@ -2,7 +2,9 @@
 
 import json
 import os
+import runpy
 import shutil
+import sys
 from pathlib import Path
 
 
@@ -28,6 +30,19 @@ def main() -> None:
         "PYTHONUNBUFFERED": "1",
         "REPOHARNESS_TEST_CONTAINER": "1",
     }
+    descriptor = Path("/opt/repoharness/environment.json")
+    if descriptor.is_file():
+        # 只有自动准备镜像包含此可信描述；依赖与任务源码始终分开。
+        runtime = runpy.run_path("/opt/repoharness/container_setup.py")
+        try:
+            target, environment = runtime["prepare_runtime"](
+                target, json.loads(descriptor.read_text(encoding="utf-8")), environment
+            )
+        except Exception as error:
+            # 独立标记环境绑定失败，避免与缺陷导致的测试失败混为一谈。
+            print("REPOHARNESS_ENVIRONMENT_ERROR: " + str(error), file=sys.stderr)
+            raise SystemExit(120) from error
+        os.chdir(target)
     os.execvpe(argv[0], argv, environment)
 
 

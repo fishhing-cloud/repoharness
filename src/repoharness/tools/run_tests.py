@@ -1,26 +1,22 @@
-"""把模型选择的测试入口交给 Docker 执行器，失败时仍返回结构化反馈。"""
+"""让模型自主选择公开测试范围，并在受控 Docker 执行器中运行或收集测试。"""
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from repoharness.contracts import ToolDefinition
-from repoharness.execution.docker_runner import DockerTestRunner
+from repoharness.execution.base import TestRunner
+from repoharness.execution.selection import TestSelection
 from repoharness.tools.base import ToolError
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
 
-class RunTestsArgs(BaseModel):
-    """模型只允许传入口名，不能传命令、环境变量、镜像、路径或 Docker 参数。"""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    entry: str = Field(min_length=1, max_length=80)
+class RunTestsArgs(TestSelection):
+    """模型仅选择相对目录、文件、pytest node ID 或收集开关，不能传 Shell 命令。"""
 
 
 class RunTestsTool:
-    """执行可信测试入口，结果绑定当前副本版本，环境不可用时明确失败。"""
+    """运行模型选择的现有公开测试；收集成功与测试执行成功分开记录。"""
 
-    def __init__(self, workspace: TaskWorkspace, runner: DockerTestRunner) -> None:
+    def __init__(self, workspace: TaskWorkspace, runner: TestRunner) -> None:
         """绑定同一任务的副本和执行器；权限由 Registry 检查，入口来自执行器可信配置。"""
         if runner.workspace != workspace:
             raise ValueError("测试工具与 Docker 执行器必须使用同一个任务工作区。")
@@ -29,21 +25,27 @@ class RunTestsTool:
 
     @property
     def definition(self) -> ToolDefinition:
-        """列出可选入口，schema 不暴露任意命令执行参数。"""
-        entries = ", ".join(self.runner.config.tests) or "none configured"
+        """描述通用选择能力，不把人工挑选的测试入口或文件作为定位提示。"""
         return ToolDefinition(
             name="run_tests",
             description=(
-                "Run a configured test entry only inside Docker. Entries: " + entries + ". "
-                "No host fallback. Reports exit code, output, isolation and workspace version."
+                "Run public repository tests inside Docker. Choose targets yourself using "
+                "repository-relative directories, Python files or pytest node IDs. "
+                "Omit targets or use [] for project defaults. Use collect_only=true to discover "
+                "pytest node IDs; collection does NOT run tests. No shell commands or options. "
+                "Target filtering currently supports pytest; other frameworks support defaults. "
+                "Reports actual argv, output, selection and workspace version. No host fallback."
             ),
             parameters=RunTestsArgs.model_json_schema(),
         )
 
     def invoke(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """校验入口后执行；测试失败和环境失败均以失败观察结果交回模型。"""
-        args = RunTestsArgs.model_validate(arguments)
-        result = self.runner.execute(args.entry)
+        """严格解析选择、运行仓库入口，失败仍将真实结构化结果交回模型。"""
+        selection = RunTestsArgs.model_validate(arguments)
+        entry = next(iter(self.runner.config.tests), None)
+        if entry is None:
+            raise ToolError("missing_test_configuration", "未发现仓库测试框架，请补充环境信息。")
+        result = self.runner.execute(entry, selection=selection)
         output = result.model_dump(mode="json")
         if not result.ok:
             raise ToolError(

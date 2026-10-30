@@ -5,7 +5,6 @@ import json
 from dataclasses import replace
 
 import pytest
-
 from repoharness import app
 from repoharness.contracts import ModelResponse, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
@@ -40,7 +39,7 @@ class RecordingRunner(DockerTestRunner):
         self.mutate = False
         self.cancel = False
 
-    def execute(self, name):
+    def execute(self, name, *, selection=None):
         """模拟按版本执行的可见测试，失败输出可用于检查下一次模型请求。"""
         if self.cancel:
             raise KeyboardInterrupt
@@ -49,6 +48,7 @@ class RecordingRunner(DockerTestRunner):
         ok = "return a + b" in text and name != self.fail_entry and not self.error_type
         result = ExecutionResult(
             entry=name,
+            selection=selection,
             ok=bool(ok),
             exit_code=0 if ok else 1,
             error_type=None if ok else self.error_type or "tests_failed",
@@ -211,7 +211,7 @@ def test_old_submission_cannot_prove_completion_after_changes_or_failure(case, c
         runner.fail_entry = "unit"
         result = runner.execute("unit")
         fix.observe_tool(
-            call("test", "run_tests", entry="unit"),
+            call("test", "run_tests", targets=[]),
             ToolResult(ok=False, output=result.model_dump(mode="json"), error_type="tests_failed"),
         )
     else:
@@ -365,7 +365,7 @@ def build_runtime(monkeypatch, tmp_path, case, responses, **overrides):
     )
     settings = replace(settings, **overrides)
     model = ScriptedModel(responses)
-    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: model)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: model)
     monkeypatch.setattr("repoharness.tasks.setup.DockerTestRunner", RecordingRunner)
     return app.build_runtime(settings), model
 

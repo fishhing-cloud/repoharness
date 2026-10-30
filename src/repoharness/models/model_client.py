@@ -20,8 +20,8 @@ class ModelClient:
         api_key: str,
         model: str,
         base_url: str | None = None,
-        timeout: float = 60,
-        max_tokens: int = 4096,
+        timeout: float = 120,
+        max_tokens: int = 8192,
     ) -> None:
         if api_format not in {"openai", "anthropic"}:
             raise ValueError("REPOHARNESS_API_FORMAT must be openai or anthropic.")

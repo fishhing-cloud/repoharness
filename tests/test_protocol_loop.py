@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from repoharness.models.model_client import ModelClient
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.tools.read_file import ReadFileTool
@@ -17,7 +16,7 @@ def native_reply(api_format, reason, calls=False):
                 {
                     "id": "a",
                     "type": "function",
-                    "function": {"name": "read_file", "arguments": '{"path":"sample.py"}'},
+                    "function": {"name": "read_file", "arguments": '{"file_path":"sample.py"}'},
                 },
                 {"id": "b", "type": "function", "function": {"name": "missing", "arguments": "{}"}},
             ]
@@ -38,7 +37,12 @@ def native_reply(api_format, reason, calls=False):
         }
     content = (
         [
-            {"type": "tool_use", "id": "a", "name": "read_file", "input": {"path": "sample.py"}},
+            {
+                "type": "tool_use",
+                "id": "a",
+                "name": "read_file",
+                "input": {"file_path": "sample.py"},
+            },
             {"type": "tool_use", "id": "b", "name": "missing", "input": {}},
         ]
         if calls

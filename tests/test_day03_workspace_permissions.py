@@ -1,6 +1,7 @@
 """验证任务副本、最小权限和精确编辑，不依赖 Docker 服务。"""
 
 import json
+import os
 
 import pytest
 
@@ -11,7 +12,7 @@ from repoharness.tools.base import ToolError
 from repoharness.tools.edit_file import EditFileTool
 from repoharness.tools.read_file import ReadFileTool
 from repoharness.tools.registry import ToolRegistry
-from repoharness.workspaces.copy_workspace import create_workspace
+from repoharness.workspaces.copy_workspace import create_workspace, file_manifest
 
 
 @pytest.fixture
@@ -65,6 +66,24 @@ def test_each_task_has_an_independent_copy(task):
     second = create_workspace(task.source, task.run_dir.parent)
     assert second.path != task.path
     assert "return a * b" in (second.path / "app.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="验证 Windows 长路径文件操作")
+def test_deep_repository_copy_and_hash_exceed_windows_path_limit(tmp_path):
+    """深层测试数据可复制、扫描和核对；普通报告路径不混入 Windows 设备前缀。"""
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "app.py").write_text("value = 1", encoding="utf-8")
+    relative = "data/" + "/".join(["nested" * 3] * 4) + "/sample.dcm"
+    data = source / relative
+    data.parent.mkdir(parents=True)
+    data.write_bytes(b"dicom")
+    runs = tmp_path / ("runs-" + "x" * 70)
+    task = create_workspace(source, runs)
+    assert len(str(task.path / relative)) > 260
+    assert not str(task.path).startswith("\\\\?\\")
+    assert file_manifest(task.path) == file_manifest(source)
+    assert task.original_unchanged()
 
 
 def test_runs_directory_cannot_be_inside_source(task):

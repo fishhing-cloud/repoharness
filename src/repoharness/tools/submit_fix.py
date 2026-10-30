@@ -3,7 +3,6 @@
 from typing import Any
 
 from pydantic import ConfigDict, Field
-
 from repoharness.contracts import ToolDefinition
 from repoharness.fix.schemas import Detail
 from repoharness.fix.schemas import SubmitFixArgs as FixSubmission
@@ -28,12 +27,13 @@ class SubmitFixTool:
 
     @property
     def definition(self) -> ToolDefinition:
-        """要求先提交再结束，明确本工具重新运行配置中的全部可见测试。"""
+        """要求先提交再结束，明确选择范围、最新补丁重测与隐藏评分的区别。"""
         return ToolDefinition(
             name="submit_fix",
             description=(
                 "Submit summary, changes and unresolved_issues after editing production code. "
-                "Reruns ALL configured visible Docker tests on the current patch, "
+                "Choose targets yourself: directories, Python files or pytest node IDs. "
+                "Omitted targets or [] uses project defaults. Reruns tests on the current patch "
                 "even if run_tests "
                 "already passed. Failure returns real output for correction. "
                 "Mandatory before finishing. Tests/config must remain unchanged."

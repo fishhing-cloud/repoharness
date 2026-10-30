@@ -1,0 +1,61 @@
+{
+  "date": "2026-10-28",
+  "api_requests": 0,
+  "engineering": {
+    "pytest_passed": 469,
+    "pytest_skipped": 5,
+    "mypy_sources": 77,
+    "final_target_checks_passed": 24,
+    "final_target_checks_skipped": 1,
+    "ruff": "passed"
+  },
+  "synthetic_workflow": {
+    "kind": "real-docker-scripted-model",
+    "evidence": "C:\\Users\\17861\\AppData\\Local\\Temp\\rh-autonomous-real-28b\\acceptance.json",
+    "work_status": "completed",
+    "work_dir": "C:\\Users\\17861\\AppData\\Local\\Temp\\rh-autonomous-real-28b\\work-runs\\5b790f49a5234e13826ad4a91db93781",
+    "benchmark_dir": "C:\\Users\\17861\\AppData\\Local\\Temp\\rh-autonomous-real-28b\\benchmark\\d12f580c14f1476bace8d9563657b65d",
+    "collected_only_not_test_pass": true,
+    "targeted_test_failed_before_edit": true,
+    "targeted_regression_passed_after_edit": true,
+    "latest_patch_retested": true,
+    "source_unchanged": true,
+    "hidden_tests_not_in_model_messages": true,
+    "work_report_unchanged_by_score": true,
+    "verified_targets": [
+      "tests/test_calc.py::test_visible",
+      "tests/test_calc.py::test_regression"
+    ],
+    "FAIL_TO_PASS": {
+      "passed": 1,
+      "total": 1
+    },
+    "PASS_TO_PASS": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "real_dataset_calibration": {
+    "task_id": "marshmallow-code__marshmallow-1359",
+    "status": "calibrated",
+    "evidence": "E:\\python_code\\repo_harness_data\\benchmark-runs\\4db365f98ec644fa8284a89a408bda77\\summary.json",
+    "unfixed_F2P": {
+      "passed": 0,
+      "total": 1
+    },
+    "reference_F2P": {
+      "passed": 1,
+      "total": 1
+    },
+    "reference_P2P": {
+      "passed": 76,
+      "total": 76
+    }
+  },
+  "limitations": [
+    "No live LLM effectiveness experiment was performed",
+    "Target selection and collection currently support pytest",
+    "Other frameworks retain trusted default execution",
+    "Two Windows symlink checks and three opt-in Docker tests were skipped; real Docker acceptance was run separately"
+  ]
+}

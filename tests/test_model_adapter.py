@@ -81,7 +81,7 @@ def test_official_sdk_create_receives_messages_and_tools(sdk_call):
     assert calls[0]["stream"] is False
     assert calls[0]["messages"] == [{"role": "user", "content": "hello"}]
     assert calls[0]["tools"][0]["function"]["name"] == "example"
-    assert calls[0]["max_tokens"] == 4096
+    assert calls[0]["max_tokens"] == 8192
 
 
 def test_sdk_status_error_does_not_expose_credentials(sdk_call):

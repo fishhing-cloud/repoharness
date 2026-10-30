@@ -5,7 +5,6 @@ import runpy
 from pathlib import Path
 
 import pytest
-
 from repoharness import app
 from repoharness.contracts import ModelResponse, ToolCall
 from tests.fakes import ScriptedModel
@@ -43,7 +42,7 @@ def configured_project(tmp_path):
 
 def use_scripted_model(monkeypatch, responses):
     model = ScriptedModel(responses)
-    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: model)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: model)
     return model
 
 
@@ -60,7 +59,9 @@ def test_interactive_follow_up_retains_previous_tools_and_answer(tmp_path, monke
             ModelResponse(
                 tool_calls=[
                     ToolCall(
-                        id="read-1", name="read_file", arguments=json.dumps({"path": "sample.py"})
+                        id="read-1",
+                        name="read_file",
+                        arguments=json.dumps({"file_path": "sample.py"}),
                     )
                 ],
                 finish_reason="tool_calls",
@@ -144,7 +145,7 @@ def test_app_passes_explicit_format_to_single_model_client(tmp_path, monkeypatch
         selected.append(kwargs)
         return model
 
-    monkeypatch.setattr(app, "ModelClient", native_model)
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", native_model)
     feed_input(monkeypatch, ["hello", "exit"])
     assert app.main(tmp_path) == 0
     assert selected[0]["api_format"] == "anthropic"

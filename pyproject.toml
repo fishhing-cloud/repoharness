@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A modular coding agent harness, built incrementally from the agent loop"
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic>=2.5,<3", "python-dotenv>=1,<2",
+    "pydantic>=2.5,<3", "python-dotenv>=1,<2", "packaging>=23,<27",
     "openai>=3.31,<4", "anthropic>=1.15,<2",
 ]
 

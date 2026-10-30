@@ -5,11 +5,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
-
 from repoharness.contracts import Message, RunResult, ToolCall, ToolResult
+from repoharness.execution.base import TestRunner
 from repoharness.execution.config import TaskConfig
-from repoharness.execution.docker_runner import DockerTestRunner
 from repoharness.execution.result import ExecutionResult
+from repoharness.execution.selection import TestSelection
 from repoharness.fix.patch import PatchSnapshot
 from repoharness.fix.report import render_report
 from repoharness.fix.schemas import FixInput, SubmitFixArgs
@@ -26,7 +26,7 @@ class FixSession:
         self,
         workspace: TaskWorkspace,
         config: TaskConfig,
-        runner: DockerTestRunner | None,
+        runner: TestRunner | None,
         *,
         issue: FixInput,
     ) -> None:
@@ -75,7 +75,7 @@ class FixSession:
         }
 
     def submit(self, submission: SubmitFixArgs) -> dict[str, Any]:
-        """重新测试本次补丁的全部配置入口；旧测试和旧提交不作为本次通过依据。"""
+        """在最新补丁上重跑模型选择或仓库默认的测试范围，不沿用旧结果或收集结果。"""
         self.attempts += 1
         self.submission = submission.model_copy(deep=True)
         self.verified_version = None
@@ -97,19 +97,27 @@ class FixSession:
             if not self.config.tests or self.runner is None:
                 raise ToolError(
                     "missing_test_configuration",
-                    "未配置可见测试。请在 REPOHARNESS_TASK_CONFIG 中声明 "
-                    "Docker 测试入口后重启任务。",
+                    "未能发现可见测试入口。请补充项目环境信息，或在 "
+                    "REPOHARNESS_TASK_CONFIG 中声明可信测试入口后重启任务。",
                 )
             for entry in self.config.tests:
                 if self.workspace.version() != patch.workspace_version:
                     raise ToolError("stale_test_result", "补丁在验证期间变化，请重新提交。")
-                result = self.runner.execute(entry)
+                result = self.runner.execute(
+                    entry, selection=TestSelection(targets=submission.targets)
+                )
                 self.verification_runs.append(result)
                 if result.workspace_version != patch.workspace_version:
                     raise ToolError(
                         "stale_test_result", "测试绑定了其他工作区版本，不能接受该结论。"
                     )
-                if not result.ok or result.exit_code != 0 or result.error_type is not None:
+                if (
+                    not result.ok
+                    or result.exit_code != 0
+                    or result.error_type is not None
+                    or result.selection is not None
+                    and result.selection.collect_only
+                ):
                     raise ToolError(
                         "fix_verification_failed",
                         f"测试入口 {result.entry} 未通过完成验证，请继续修复。",
@@ -131,9 +139,15 @@ class FixSession:
                 "workspace_version": patch.workspace_version,
                 "changed_files": [item["path"] for item in patch.files],
                 "verified_entries": list(self.config.tests),
+                "verified_targets": list(submission.targets),
+                "verification_scope": "model_selected"
+                if submission.targets
+                else "project_defaults",
                 "patch": str(self.run_dir / "patch.diff"),
                 "report": str(self.run_dir / "report.md"),
-                "note": "最新补丁通过配置中的全部可见测试；不代表隐藏测试或语义正确性通过。",
+                "note": (
+                    "最新补丁通过所选范围的可见测试；不代表全部回归、隐藏测试或语义正确性通过。"
+                ),
             }
         except KeyboardInterrupt:
             self.status = "interrupted"
@@ -145,7 +159,7 @@ class FixSession:
     def validate_completion(self, messages: Sequence[Message]) -> str | None:
         """要求最近的 submit_fix 成功且版本仍然一致，阻止提前结束或沿用旧补丁结论。"""
         if self.verified_version is None:
-            return "请先修改生产代码，再调用 submit_fix 重新运行全部可见测试并提交修复说明。"
+            return "请先修改生产代码，再调用 submit_fix 选择公开测试重跑，并提交修复说明。"
         try:
             if self.workspace.version() != self.verified_version:
                 return "提交后补丁已经变化，旧测试结论失效；请再次调用 submit_fix。"
@@ -219,6 +233,12 @@ class FixSession:
                 "current_patch_verified": verified,
                 "verified_version": self.verified_version,
                 "required_entries": list(self.config.tests),
+                "requested_targets": list(self.submission.targets) if self.submission else [],
+                "scope": (
+                    "model_selected"
+                    if self.submission and self.submission.targets
+                    else "project_defaults"
+                ),
                 "submission_attempts": self.attempts,
                 "accepted_revision": self.revision,
             },
@@ -231,7 +251,7 @@ class FixSession:
             data["runtime"] = {
                 "status": result.status,
                 "rounds": result.rounds,
-                "tool_calls": result.tool_counts,
+                **result.tool_metrics(),
             }
         # 禁止 Windows 文本模式把补丁中的 LF/CRLF 再转换一次。
         atomic_write(self.run_dir / "patch.diff", patch.text, newline="")

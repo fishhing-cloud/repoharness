@@ -6,6 +6,7 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from repoharness.contracts import ToolDefinition
+from repoharness.filesystem import filesystem_path
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import (
     MAX_READ_BYTES,
@@ -59,12 +60,12 @@ class ReadFileTool:
         args = ReadFileArgs.model_validate(arguments)
         path = resolve_path(self.workspace, args.file_path)
         require_file(path)
-        if path.stat().st_size > MAX_READ_BYTES:
+        if filesystem_path(path).stat().st_size > MAX_READ_BYTES:
             raise ToolError("file_too_large", "文件超过 2 MiB；请先缩小目标，选择较小的源码文件。")
         output: list[str] = []
         used = 0
         last_line = 0
-        with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        with filesystem_path(path).open("r", encoding="utf-8-sig", newline="") as stream:
             for number, line in enumerate(stream, 1):
                 last_line = number
                 if number < args.start_line:

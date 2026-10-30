@@ -4,7 +4,6 @@ import json
 import re
 
 import pytest
-
 from repoharness import app
 from repoharness.contracts import ModelResponse, RuntimeConfig, ToolCall
 from repoharness.runtime.loop import AgentRuntime
@@ -64,7 +63,7 @@ def action(call_id, name, **arguments):
 def test_read_inclusive_lines_with_numbers(registry):
     """分段读取保留原始行号，中文内容不会改变行计数。"""
     result = execute(
-        registry, "read_file", path="src/core.py", start_line=2, end_line=3, line_numbers=True
+        registry, "read_file", file_path="src/core.py", start_line=2, end_line=3, line_numbers=True
     )
     assert result.ok
     assert result.output == "2: def total(values):\n3:     return sum(values)\n"
@@ -81,7 +80,7 @@ def test_truncation_can_resume_without_missing_or_repeating_text(repository, reg
         result = execute(
             registry,
             "read_file",
-            path="long.txt",
+            file_path="long.txt",
             max_chars=3,
             start_line=line,
             start_column=column,
@@ -113,7 +112,7 @@ def test_truncation_can_resume_without_missing_or_repeating_text(repository, reg
 )
 def test_read_parameter_errors_are_actionable(registry, arguments):
     """错误包含参数字段和 schema 原因，模型可以据此修正调用。"""
-    result = execute(registry, "read_file", path="src/core.py", **arguments)
+    result = execute(registry, "read_file", file_path="src/core.py", **arguments)
     assert result.error_type == "invalid_arguments"
     details = result.output
     assert details["issues"]
@@ -123,22 +122,22 @@ def test_read_parameter_errors_are_actionable(registry, arguments):
 @pytest.mark.parametrize(
     "name, arguments, expected",
     [
-        ("read_file", {"path": "missing.py"}, "file_not_found"),
-        ("read_file", {"path": "src"}, "is_directory"),
+        ("read_file", {"file_path": "missing.py"}, "file_not_found"),
+        ("read_file", {"file_path": "src"}, "is_directory"),
         ("list_files", {"path": "entry.py"}, "not_directory"),
-        ("read_file", {"path": "src/core.py", "start_line": 999}, "invalid_range"),
-        ("read_file", {"path": "src/core.py", "start_column": 999}, "invalid_range"),
+        ("read_file", {"file_path": "src/core.py", "start_line": 999}, "invalid_range"),
+        ("read_file", {"file_path": "src/core.py", "start_column": 999}, "invalid_range"),
         (
             "read_file",
-            {"path": "src/core.py", "max_chars": 1, "line_numbers": True},
+            {"file_path": "src/core.py", "max_chars": 1, "line_numbers": True},
             "invalid_arguments",
         ),
-        ("read_file", {"path": "binary.bin"}, "not_text_file"),
-        ("read_file", {"path": "legacy.txt"}, "not_text_file"),
+        ("read_file", {"file_path": "binary.bin"}, "not_text_file"),
+        ("read_file", {"file_path": "legacy.txt"}, "not_text_file"),
         ("search_text", {"path": "binary.bin", "query": "total"}, "not_text_file"),
         ("search_text", {"path": "missing", "query": "total"}, "file_not_found"),
         ("find_files", {"path": "missing", "pattern": "*.py"}, "file_not_found"),
-        ("read_file", {"path": "entry.py:secret"}, "permission_denied"),
+        ("read_file", {"file_path": "entry.py:secret"}, "permission_denied"),
     ],
 )
 def test_expected_failures_have_specific_types(registry, name, arguments, expected):
@@ -161,7 +160,9 @@ def test_expected_failures_have_specific_types(registry, name, arguments, expect
 @pytest.mark.parametrize("path", ["..", ".env", ".ENV", ".env.local", ".git/config"])
 def test_all_tools_share_workspace_and_private_file_boundary(registry, name, extra, path):
     """四个工具拒绝越界与受保护配置，不把拒绝伪装成无匹配。"""
-    result = execute(registry, name, path=path, **extra)
+    result = execute(
+        registry, name, **{"file_path" if name == "read_file" else "path": path}, **extra
+    )
     assert result.error_type == "permission_denied"
     assert "never-visible" not in json.dumps(result.output, ensure_ascii=False)
 
@@ -190,8 +191,8 @@ def test_find_files_pattern_and_pagination_include_root_files(registry):
     first = execute(registry, "find_files", pattern="**/*.py", max_results=1).output
     assert first["next_offset"] == 1
     second = execute(
-            registry, "find_files", pattern="**/*.py", max_results=1, offset=first["next_offset"]
-        ).output
+        registry, "find_files", pattern="**/*.py", max_results=1, offset=first["next_offset"]
+    ).output
     assert set(first["files"] + second["files"]) == {"entry.py", "src/core.py"}
     assert second["next_offset"] is None
     assert second["limit_reached"] is False
@@ -213,21 +214,21 @@ def test_invalid_patterns_return_parameter_feedback(registry, name, extra, patte
 def test_search_filters_case_and_continues_at_match_offset(registry):
     """按源码后缀忽略大小写搜索，翻页后仍保留准确文件和原始行号。"""
     first = execute(
-            registry,
-            "search_text",
-            query="TOTAL",
-            case_sensitive=False,
-            pattern="*.py",
-            max_matches=1,
-        ).output
+        registry,
+        "search_text",
+        query="TOTAL",
+        case_sensitive=False,
+        pattern="*.py",
+        max_matches=1,
+    ).output
     second = execute(
-            registry,
-            "search_text",
-            query="TOTAL",
-            case_sensitive=False,
-            pattern="*.py",
-            offset=first["next_offset"],
-        ).output
+        registry,
+        "search_text",
+        query="TOTAL",
+        case_sensitive=False,
+        pattern="*.py",
+        offset=first["next_offset"],
+    ).output
     assert first["limit_reason"] == "max_matches"
     matches = first["matches"] + second["matches"]
     assert {(item["path"], item["line"]) for item in matches} == {
@@ -267,14 +268,14 @@ def test_directory_traversal_budget_is_reported(registry, monkeypatch):
 def test_large_file_and_utf8_bom_are_handled(repository, registry):
     """超限源码返回大小错误，UTF-8 BOM 则被正常识别而不污染第一行内容。"""
     (repository / "huge.txt").write_bytes(b"x" * (workspace.MAX_READ_BYTES + 1))
-    assert execute(registry, "read_file", path="huge.txt").error_type == "file_too_large"
+    assert execute(registry, "read_file", file_path="huge.txt").error_type == "file_too_large"
     (repository / "bom.py").write_bytes("value = 1\n".encode("utf-8-sig"))
-    assert execute(registry, "read_file", path="bom.py").output == "value = 1\n"
+    assert execute(registry, "read_file", file_path="bom.py").output == "value = 1\n"
 
 
 def test_parameter_errors_do_not_echo_sensitive_values(registry):
     """参数校验只报告字段和类型，不原样输出调用者放入错误参数的敏感值。"""
-    result = execute(registry, "read_file", path="entry.py", max_chars="secret-value-123")
+    result = execute(registry, "read_file", file_path="entry.py", max_chars="secret-value-123")
     assert result.error_type == "invalid_arguments"
     assert "secret-value-123" not in json.dumps(result.output, ensure_ascii=False)
     assert result.output["issues"][0]["field"] == "max_chars"
@@ -284,11 +285,16 @@ def test_failure_recovery_uses_real_tools_through_unchanged_runtime(repository, 
     """模拟模型先读错路径，再查找、搜索、读源码，验证真实循环可恢复并保持 ID 配对。"""
     model = ScriptedModel(
         [
-            action("bad", "read_file", path="wrong.py"),
+            action("bad", "read_file", file_path="wrong.py"),
             action("find", "find_files", pattern="core.py"),
             action("search", "search_text", query="total", pattern="*.py"),
             action(
-                "read", "read_file", path="src/core.py", start_line=2, end_line=3, line_numbers=True
+                "read",
+                "read_file",
+                file_path="src/core.py",
+                start_line=2,
+                end_line=3,
+                line_numbers=True,
             ),
             ModelResponse(content="total 定义在 src/core.py:2，使用 sum 汇总参数。"),
         ]
@@ -309,8 +315,8 @@ def test_parameter_failure_can_be_corrected_in_next_round(registry):
     """校验失败仍进入 observation，下一轮使用正确参数可以继续完成任务。"""
     model = ScriptedModel(
         [
-            action("bad", "read_file", path="entry.py", start_line=0),
-            action("good", "read_file", path="entry.py", start_line=1),
+            action("bad", "read_file", file_path="entry.py", start_line=0),
+            action("good", "read_file", file_path="entry.py", start_line=1),
             ModelResponse(content="已读取入口。"),
         ]
     )
@@ -325,7 +331,7 @@ def test_application_registers_fixed_tools(repository, monkeypatch):
     """默认普通模式固定注册四个只读工具，编辑和测试由对应任务模式装配。"""
     from repoharness.settings import Settings
 
-    monkeypatch.setattr(app, "ModelClient", lambda **kwargs: ScriptedModel([]))
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: ScriptedModel([]))
     settings = Settings(
         api_format="openai",
         api_key="test",
@@ -357,8 +363,8 @@ def test_unicode_case_insensitive_match_keeps_original_snippet_position(reposito
 def test_empty_file_has_valid_default_read_but_no_out_of_range_columns(repository, registry):
     """空文件默认返回空文本，越界起始列仍给出明确错误。"""
     (repository / "empty.txt").write_bytes(b"")
-    assert execute(registry, "read_file", path="empty.txt").output == ""
+    assert execute(registry, "read_file", file_path="empty.txt").output == ""
     assert (
-        execute(registry, "read_file", path="empty.txt", start_column=2).error_type
+        execute(registry, "read_file", file_path="empty.txt", start_column=2).error_type
         == "invalid_range"
     )

@@ -218,7 +218,7 @@ def test_unknown_entry_and_extra_command_parameters_are_rejected(task, config, m
     )
     for arguments, expected in [
         ({"entry": "unit", "argv": ["sh"]}, "invalid_arguments"),
-        ({"entry": "unknown"}, "unknown_test_entry"),
+        ({"entry": "unknown"}, "invalid_arguments"),
     ]:
         result = registry.execute(
             ToolCall(id="test", name="run_tests", arguments=json.dumps(arguments))
@@ -232,7 +232,7 @@ def test_test_failure_is_a_failed_tool_observation(task, config, monkeypatch):
     rule = PermissionPolicy(task, "fix", config)
     runner = make_runner(task, config, monkeypatch, FakeCLI(exit_code=1))
     registry = ToolRegistry([RunTestsTool(task, runner)], policy=rule)
-    result = registry.execute(ToolCall(id="test", name="run_tests", arguments='{"entry":"unit"}'))
+    result = registry.execute(ToolCall(id="test", name="run_tests", arguments='{"targets":[]}'))
     assert result.error_type == "tests_failed" and not result.ok
     assert result.output["exit_code"] == 1
 
@@ -345,12 +345,30 @@ def test_run_tests_checks_task_permission_only_once(task, config, monkeypatch):
     monkeypatch.setattr(PermissionPolicy, "check_permission", counted_permission)
     runner = make_runner(task, config, monkeypatch)
     tool = RunTestsTool(task, runner)
-    assert "unit" in tool.definition.description
+    assert "targets" in tool.definition.description
+    assert "unit" not in tool.definition.description
     result = ToolRegistry([tool], policy=rule).execute(
-        ToolCall(id="test", name="run_tests", arguments='{"entry":"unit"}')
+        ToolCall(id="test", name="run_tests", arguments='{"targets":[]}')
     )
     assert result.ok and checks == ["run_tests"]
     assert result.output["workspace_version"] == task.version()
+
+
+def test_long_output_keeps_final_error_with_bounded_memory(task, config, monkeypatch):
+    """收集数千个测试后报错时，输出摘要仍保留最后的依赖错误与退出原因。"""
+    import sys
+
+    runner = DockerTestRunner(task, config, FakeCLI())
+    original_popen = subprocess.Popen
+    script = "import sys; sys.stdout.write('start\\n' + 'x'*150000 + '\\nFINAL_IMPORT_ERROR\\n')"
+    monkeypatch.setattr(
+        "repoharness.execution.docker_runner.subprocess.Popen",
+        lambda *args, **kwargs: original_popen([sys.executable, "-c", script], **kwargs),
+    )
+    output, truncated, timed_out = runner._attach("ignored", 10)
+    assert output.splitlines()[0] == "start" and output.splitlines()[-1] == "FINAL_IMPORT_ERROR"
+    assert "[middle output truncated]" in output
+    assert len(output.encode()) == OUTPUT_BYTES and truncated and not timed_out
 
 
 def test_run_tests_rejects_runner_from_another_workspace(task, config, monkeypatch):

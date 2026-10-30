@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from repoharness.contracts import ToolDefinition
+from repoharness.filesystem import filesystem_path, normal_path
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import MAX_READ_BYTES, require_file, resolve_path
 from repoharness.workspaces.copy_workspace import TaskWorkspace, create_workspace
@@ -49,9 +50,9 @@ class EditFileTool:
         workspace = self.workspace
         path = resolve_path(workspace.path, args.path)
         require_file(path)
-        if path.stat().st_size > MAX_READ_BYTES:
+        if filesystem_path(path).stat().st_size > MAX_READ_BYTES:
             raise ToolError("file_too_large", "编辑文件超过 2 MiB，请缩小任务。")
-        original = path.read_bytes()
+        original = filesystem_path(path).read_bytes()
         text = original.decode("utf-8")
         position = text.find(args.old_text)
         if position < 0:
@@ -67,19 +68,19 @@ class EditFileTool:
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                dir=path.parent, prefix=".repoharness-edit-", delete=False
+                dir=filesystem_path(path.parent), prefix=".repoharness-edit-", delete=False
             ) as stream:
-                temporary = Path(stream.name)
+                temporary = normal_path(Path(stream.name))
                 stream.write(changed)
-            if path.read_bytes() != original:
+            if filesystem_path(path).read_bytes() != original:
                 raise ToolError("edit_conflict", "文件在编辑期间变化，拒绝覆盖；请重新读取。")
             resolve_path(workspace.path, str(path))
-            os.replace(temporary, path)
+            os.replace(filesystem_path(temporary), filesystem_path(path))
         finally:
-            if temporary is not None and temporary.exists():
+            if temporary is not None and filesystem_path(temporary).exists():
                 if not temporary.resolve().is_relative_to(workspace.path):
                     raise PermissionError("Temporary edit file escaped workspace")
-                temporary.unlink()
+                filesystem_path(temporary).unlink()
         change = {
             "path": path.relative_to(workspace.path).as_posix(),
             "before_sha256": before,

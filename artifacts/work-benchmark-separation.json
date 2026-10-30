@@ -1,0 +1,56 @@
+{
+  "date": "2026-10-26",
+  "interpreter": "E:\\anaconda3\\envs\\repo\\python.exe",
+  "engineering_checks": {
+    "pytest_passed": 445,
+    "pytest_skipped": 4,
+    "mypy_source_files": 76,
+    "ruff": "passed"
+  },
+  "ordinary_repository": {
+    "work_status": "completed",
+    "model": "ScriptedModel, not a live LLM",
+    "evidence": "C:\\Users\\17861\\AppData\\Local\\Temp\\rh-separation-real-26\\acceptance.json",
+    "checks": [
+      "first test lazily builds the environment",
+      "visible test fails before edit",
+      "production edit then submit_fix reruns current source",
+      "original repo unchanged",
+      "hidden tests run independently",
+      "work report unchanged by scoring",
+      "private tests absent from model requests"
+    ],
+    "FAIL_TO_PASS": {
+      "passed": 1,
+      "total": 1
+    },
+    "PASS_TO_PASS": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "swebench_calibration": {
+    "task_id": "marshmallow-code__marshmallow-1359",
+    "status": "calibrated",
+    "evidence": "E:\\python_code\\repo_harness_data\\benchmark-runs\\54118dedd8ab4d45b73b39640c6083ec\\summary.json",
+    "unfixed_FAIL_TO_PASS": {
+      "passed": 0,
+      "total": 1
+    },
+    "reference_FAIL_TO_PASS": {
+      "passed": 1,
+      "total": 1
+    },
+    "reference_PASS_TO_PASS": {
+      "passed": 76,
+      "total": 76
+    },
+    "model_calls": 0,
+    "note": "缺陷版本和参考修复的环境校准，不属于 Agent 解题成绩。"
+  },
+  "limitations": [
+    "Review correctness dataset adapter is not implemented",
+    "Automatic environment discovery is bounded and may require an explicit hint",
+    "No paid model call or model effectiveness experiment was run"
+  ]
+}
