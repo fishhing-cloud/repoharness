@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import Message, ToolCall, ToolDefinition, ToolResult
 from repoharness.models.anthropic_message_adapter import decode_response, encode_messages
@@ -24,7 +23,7 @@ def response(reason="end_turn", content=None, usage=None):
         ("stop_sequence", "stop"),
         ("tool_use", "tool_calls"),
         ("max_tokens", "length"),
-        ("model_context_window_exceeded", "length"),
+        ("model_context_window_exceeded", "context_window_exceeded"),
         ("pause_turn", "pause_turn"),
         ("refusal", "refusal"),
     ],

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from repoharness.contracts import ReliabilityConfig
 
 
 class ReviewEvaluationConfig(BaseModel):
@@ -39,6 +40,8 @@ class BenchmarkConfig(BaseModel):
     max_tool_calls: int = Field(default=128, gt=0)
     max_completion_corrections: int = Field(default=2, ge=0, le=8)
     review: ReviewEvaluationConfig = Field(default_factory=ReviewEvaluationConfig)
+    reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
+    variant: str = Field(default="R1", min_length=1, max_length=100)
 
     @field_validator("task_ids")
     @classmethod

@@ -17,16 +17,47 @@ class EvidenceStore:
         self.records: dict[str, CodeEvidence] = {}
 
     def read(self, side: ReviewSide, path: str, start: int, end: int | None) -> CodeEvidence:
-        """验证读取范围，返回包含原始代码的证据；超限时要求缩小范围而非静默截断。"""
+        """按实际 EOF 约束终点；无效起点或超限返回明确边界，证据只绑定实际读到的行。"""
         self.snapshot.assert_unchanged()
         name = relative_path(path)
         raw, lines = read_text(self.snapshot.workspace(side).path, name)
-        stop = min(start + 79, len(lines)) if end is None else end
-        if start < 1 or stop < start or stop > len(lines) or stop - start >= 200:
-            raise ToolError("invalid_evidence_range", "行范围越界或超过 200 行，请调整读取范围。")
+        stop = min(start + 79 if end is None else end, len(lines))
+        if start < 1 or stop < start or stop - start >= 200:
+            message = "读取起点越界、范围倒置或实际范围超过 200 行，请按返回边界分段读取。"
+            raise ToolError(
+                "invalid_evidence_range",
+                message,
+                output={
+                    "message": message,
+                    "path": name,
+                    "side": side,
+                    "total_lines": len(lines),
+                    "max_lines": 200,
+                    "requested_range": {"start_line": start, "end_line": end},
+                    "suggested_range": {
+                        "start_line": start if 1 <= start <= len(lines) else 1,
+                        "end_line": min(start + 199, len(lines))
+                        if 1 <= start <= len(lines)
+                        else min(80, len(lines)),
+                    }
+                    if lines
+                    else None,
+                },
+            )
         quote = "\n".join(lines[start - 1 : stop])
         if len(quote) > 16000:
-            raise ToolError("evidence_too_large", "代码片段超过 16000 字符，请缩短行范围。")
+            raise ToolError(
+                "evidence_too_large",
+                "代码片段超过 16000 字符，请缩短行范围。",
+                output={
+                    "message": "代码片段超过 16000 字符，请缩短行范围。",
+                    "path": name,
+                    "side": side,
+                    "total_lines": len(lines),
+                    "actual_chars": len(quote),
+                    "max_chars": 16000,
+                },
+            )
         payload = {
             "side": side,
             "path": name,

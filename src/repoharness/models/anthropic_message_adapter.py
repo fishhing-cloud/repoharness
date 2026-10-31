@@ -5,7 +5,6 @@ from copy import deepcopy
 from typing import Any, Sequence
 
 from pydantic import ValidationError
-
 from repoharness.contracts import (
     Message,
     ModelResponse,
@@ -21,7 +20,7 @@ STOP_REASONS = {
     "stop_sequence": "stop",
     "tool_use": "tool_calls",
     "max_tokens": "length",
-    "model_context_window_exceeded": "length",
+    "model_context_window_exceeded": "context_window_exceeded",
 }
 
 
@@ -85,6 +84,10 @@ def decode_response(payload: dict[str, Any]) -> ModelResponse:
         blocks = payload["content"]
         if not isinstance(blocks, list):
             raise ValueError("content must be an array")
+        reason = payload["stop_reason"]
+        if not isinstance(reason, str):
+            raise ValueError("stop_reason is required")
+        complete = STOP_REASONS.get(reason, reason) in {"stop", "tool_calls"}
         texts: list[str] = []
         calls: list[ToolCall] = []
         for block in blocks:
@@ -92,7 +95,7 @@ def decode_response(payload: dict[str, Any]) -> ModelResponse:
                 if not isinstance(block["text"], str):
                     raise ValueError("text must be a string")
                 texts.append(block["text"])
-            elif block["type"] == "tool_use":
+            elif block["type"] == "tool_use" and complete:
                 if not isinstance(block["input"], dict):
                     raise ValueError("tool input must be an object")
                 calls.append(
@@ -102,9 +105,6 @@ def decode_response(payload: dict[str, Any]) -> ModelResponse:
                         arguments=json.dumps(block["input"], ensure_ascii=False, allow_nan=False),
                     )
                 )
-        reason = payload["stop_reason"]
-        if not isinstance(reason, str):
-            raise ValueError("stop_reason is required")
         raw_usage = payload.get("usage") or {}
         usage = TokenUsage(
             input_tokens=raw_usage.get("input_tokens"),

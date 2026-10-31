@@ -1,9 +1,9 @@
 """Pure OpenAI-format conversion; HTTP calls live in ModelClient.complete()."""
 
+from copy import deepcopy
 from typing import Any
 
 from pydantic import ValidationError
-
 from repoharness.contracts import (
     Message,
     ModelResponse,
@@ -46,6 +46,11 @@ def decode_response(payload: dict[str, Any]) -> ModelResponse:
     try:
         choice = payload["choices"][0]
         assistant = choice["message"]
+        reason = choice["finish_reason"]
+        if assistant.get("refusal"):
+            reason = "refusal"
+        complete = reason in {"stop", "tool_calls"}
+        # 截断时 name/arguments/id 也可能不完整，只保存原文，不把它解析成可执行调用。
         calls = [
             ToolCall(
                 id=item["id"],
@@ -53,14 +58,12 @@ def decode_response(payload: dict[str, Any]) -> ModelResponse:
                 # Keep malformed argument JSON as text: the registry returns error feedback.
                 arguments=item["function"]["arguments"],
             )
-            for item in assistant.get("tool_calls") or []
+            for item in (assistant.get("tool_calls") or [])
+            if complete
         ]
         content = assistant.get("content")
         if isinstance(content, list):
             content = "\n".join(block["text"] for block in content if block["type"] == "text")
-        reason = choice["finish_reason"]
-        if assistant.get("refusal"):
-            reason = "refusal"
         usage = payload.get("usage") or {}
         return ModelResponse(
             content=content,
@@ -71,6 +74,9 @@ def decode_response(payload: dict[str, Any]) -> ModelResponse:
                 input_tokens=usage.get("prompt_tokens"),
                 output_tokens=usage.get("completion_tokens"),
             ),
+            provider_metadata={"openai": {"incomplete_message": deepcopy(assistant)}}
+            if not complete
+            else {},
         )
     except (KeyError, IndexError, TypeError, AttributeError, ValidationError) as error:
         raise ModelError("Provider returned an invalid Chat Completions response.") from error

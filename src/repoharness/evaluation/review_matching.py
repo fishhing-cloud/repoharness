@@ -85,6 +85,8 @@ def model_judgment(
         model=connection.model,
         base_url=connection.base_url,
         max_tokens=connection.max_output_tokens,
+        # 独立评分请求最多等待 180 秒，与 Agent 请求超时分开设置。
+        timeout=180,
     )
     system = (
         "You are an independent code-review issue matcher, not the reviewer. "
@@ -128,12 +130,30 @@ def model_judgment(
         except ValueError as error:
             if attempt == attempts:
                 raise ValueError("评分模型输出无效，已保留请求与响应；不能生成有效成绩") from error
-            messages.extend(
-                [
-                    Message(role="assistant", content=response.content or ""),
+            if response.finish_reason == "length":
+                # 截断后从原始评分输入重试，避免延续残缺 JSON；只压缩表达，不减少判定项。
+                messages = [
+                    Message(role="system", content=system),
+                    Message(role="user", content=encoded),
                     Message(
-                        role="user", content="修正 JSON/匹配协议后重新输出：" + str(error)[:1500]
+                        role="user",
+                        content=(
+                            "上次响应因输出 Token 达到上限而截断。请从头重新输出完整、紧凑的 JSON，"
+                            "不要续写上次片段。只输出 schema 要求的结果，不输出分析过程、代码块、"
+                            "题面或代码引用。每个 reason 只写一句短句，尽量不超过 40 个汉字"
+                            "或 25 个英文单词；不要逐一解释未选参考项。"
+                            "必须保留 input_sha256，并为每个候选恰好输出一项判定及所需字段，"
+                            "不能为缩短输出遗漏候选或放宽根因匹配标准。"
+                        ),
                     ),
                 ]
-            )
+            else:
+                messages.extend(
+                    [
+                        Message(role="assistant", content=response.content or ""),
+                        Message(
+                            role="user", content="修正 JSON/匹配协议后重新输出：" + str(error)[:1500]
+                        ),
+                    ]
+                )
     raise AssertionError("bounded judge attempts exhausted")

@@ -27,8 +27,10 @@ class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     path: str = Field(min_length=1, max_length=4096)
     side: ReviewSide = "head"
-    start_line: int = Field(ge=1)
-    end_line: int = Field(ge=1)
+    start_line: int = Field(ge=1, description="变更行上的问题锚点，行号从1开始。")
+    end_line: int = Field(
+        ge=1, description="包含终点，范围必须为1–20行；长代码上下文另用 evidence_ids 引用。"
+    )
     severity: Literal["critical", "high", "medium", "low"]
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=4000)

@@ -4,7 +4,6 @@ import json
 from copy import deepcopy
 
 import pytest
-
 from repoharness.contracts import Message, ModelResponse, RuntimeConfig, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.permissions.policy import PermissionPolicy
@@ -169,7 +168,7 @@ def test_evidence_binds_exact_side_lines_and_file_version(review, registry, side
         ({"path": "../manifest.json"}, "invalid_review_path"),
         ({"path": ".env"}, "permission_denied"),
         ({"path": "checkout.py", "start_line": 500}, "invalid_evidence_range"),
-        ({"path": "checkout.py", "end_line": 200}, "invalid_evidence_range"),
+        ({"path": "checkout.py", "start_line": 5, "end_line": 3}, "invalid_evidence_range"),
         ({"path": "checkout.py", "side": "other"}, "invalid_arguments"),
     ],
 )
@@ -356,17 +355,87 @@ def test_review_tools_are_denied_in_fix_mode(review):
     assert invoke(registry, "get_review_diff").error_type == "permission_denied"
 
 
-def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path):
-    """完整工厂装配经过真实 Loop，拒绝一次错误引用后生成带证据报告，不调用 API。"""
-    from examples.day04_demo import run_demo
+def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path, review, monkeypatch):
+    """沿用公共装配验证提前结束和错误证据；不依赖已删除的历史 demo 脚本。"""
+    from repoharness.settings import Settings
+    from repoharness.tasks.runner import build_task_session
 
-    report = run_demo(run_docker=False, output_dir=tmp_path / "artifacts")
-    assert report["api_calls"] == 0 and report["invalid_evidence_rejected"]
-    assert report["premature_completion_rejected"]
-    data = json.loads((tmp_path / "artifacts/findings.json").read_text(encoding="utf-8"))
+    class ReviewModel:
+        """固定演示动作，证据 ID 来自真实读取结果，不创建 SDK 或访问网络。"""
+
+        def __init__(self, **kwargs):
+            self.step = 0
+            self.evidence_id = None
+
+        def complete(self, messages, tools):
+            """第一次过早结束，之后故意提交错证据，再按工具反馈修正并完成。"""
+            self.step += 1
+            if self.step in {1, 7}:
+                return ModelResponse(content="审查完成")
+            if self.step == 2:
+                name, arguments = "get_review_diff", {}
+            elif self.step == 3:
+                name, arguments = "get_review_diff", {"path": "checkout.py"}
+            elif self.step == 4:
+                name, arguments = "read_review_file", {"path": "checkout.py"}
+            else:
+                if self.step == 5:
+                    self.evidence_id = messages[-1].content.output["id"]
+                name, arguments = (
+                    "submit_findings",
+                    {
+                        "summary": "折扣回归",
+                        "findings": [
+                            {
+                                "path": "checkout.py",
+                                "side": "head",
+                                "start_line": 5,
+                                "end_line": 5,
+                                "severity": "high",
+                                "title": "固定减法改变百分比折扣",
+                                "description": "RATE 是百分比，不能当作固定金额。",
+                                "impact": "结算金额错误",
+                                "suggestion": "恢复百分比计算",
+                                "evidence_ids": ["made-up" if self.step == 5 else self.evidence_id],
+                            }
+                        ],
+                    },
+                )
+            return ModelResponse(
+                tool_calls=[
+                    ToolCall(id=f"demo-{self.step}", name=name, arguments=json.dumps(arguments))
+                ]
+            )
+
+    config = tmp_path / "review-current.json"
+    config.write_text(review.snapshot.specification.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr("repoharness.tasks.runner.ModelClient", ReviewModel)
+    session = build_task_session(
+        Settings(
+            api_key="offline",
+            api_format="openai",
+            model="scripted",
+            base_url="https://example.invalid",
+            workspace=review.snapshot.head.source,
+            task_mode="review",
+            review_config_path=config,
+            runs_dir=tmp_path / "app-runs",
+            auto_environment=False,
+        )
+    )
+    artifact = session.run("审查变更")
+    assert artifact.result.status == "completed"
+    assert any(
+        m.role == "tool" and m.content.error_type == "unknown_evidence"
+        for m in artifact.result.messages
+    )
+    assert any(
+        m.role == "user" and "完成校验未通过" in str(m.content) for m in artifact.result.messages
+    )
+    data = json.loads((artifact.run_dir / "findings.json").read_text(encoding="utf-8"))
     assert data["status"] == "completed" and len(data["findings"]) == 1
     assert data["runtime"]["input_tokens"] is None
-    assert "未运行测试" in (tmp_path / "artifacts/report.md").read_text(encoding="utf-8")
+    assert "未运行测试" in (artifact.run_dir / "report.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("side, path", [("base", "deleted.py"), ("head", "added.py")])

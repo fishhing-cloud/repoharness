@@ -69,10 +69,42 @@ class ModelResponse(Contract):
 TaskMode = Literal["normal", "review", "fix"]
 
 
+class ReliabilityConfig(Contract):
+    """R1 的有限恢复配置；API 重试和截断重试均占用原有模型轮数预算。"""
+
+    max_model_retries: int = Field(default=2, ge=0, le=5)
+    retry_delay_seconds: float = Field(default=1, ge=0, le=30, allow_inf_nan=False)
+    max_retry_delay_seconds: float = Field(default=30, ge=0, le=60, allow_inf_nan=False)
+    model_timeout_seconds: float = Field(default=120, gt=0, le=600, allow_inf_nan=False)
+    max_incomplete_recoveries: int = Field(default=1, ge=0, le=3)
+    max_elapsed_seconds: float | None = Field(default=1800, gt=0, le=86400, allow_inf_nan=False)
+
+
+class ModelAttempt(Contract):
+    """记录每一次真实 API 尝试，包括失败、重试及无法确认的 Token 用量。"""
+
+    round: int
+    retry_number: int = 0
+    status: str = "started"
+    elapsed_seconds: float = 0
+    error_type: str | None = None
+    status_code: int | None = None
+    retryable: bool = False
+    retry_after_seconds: float | None = None
+    retry_stop_reason: str | None = None
+    retry_delay_seconds: float | None = None
+    finish_reason: str | None = None
+    recovery_scheduled: bool = False
+    usage: TokenUsage | None = None
+
+
 class RuntimeConfig(Contract):
+    """限定任务的模型轮数、工具数、完成修正次数和 R1 恢复预算。"""
+
     max_rounds: int = Field(default=64, gt=0)
     max_tool_calls: int = Field(default=128, gt=0)
     max_completion_corrections: int = Field(default=2, ge=0, le=8)
+    reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
 
 
 RunStatus = Literal[
@@ -84,10 +116,13 @@ RunStatus = Literal[
     "interrupted",
     "validation_failed",
     "artifact_error",
+    "time_limit",
 ]
 
 
 class RunResult(Contract):
+    """保存合法历史、运行状态、请求尝试与截断审计，不把残缺响应当作最终结果。"""
+
     status: RunStatus
     final_text: str = ""
     rounds: int = 0
@@ -97,6 +132,35 @@ class RunResult(Contract):
     messages: list[Message] = Field(default_factory=list)
     usages: list[TokenUsage] = Field(default_factory=list)
     error: str | None = None
+    model_attempts: list[ModelAttempt] = Field(default_factory=list)
+    incomplete_responses: list[ModelResponse] = Field(default_factory=list)
+
+    def reliability_metrics(self) -> dict[str, int | None]:
+        """新运行按实际请求记录统计；旧工件缺失记录时保持未知，不伪造零重试。"""
+        known = bool(self.model_attempts) or self.rounds == 0
+        return {
+            "api_attempts": len(self.model_attempts) if known else None,
+            "model_retries": sum(item.retry_number > 0 for item in self.model_attempts)
+            if known
+            else None,
+            "incomplete_responses": sum(
+                item.finish_reason is not None and item.finish_reason not in {"stop", "tool_calls"}
+                for item in self.model_attempts
+            )
+            if known
+            else None,
+            "incomplete_recoveries": sum(item.recovery_scheduled for item in self.model_attempts)
+            if known
+            else None,
+            "unknown_usage_attempts": sum(
+                item.usage is None
+                or item.usage.input_tokens is None
+                or item.usage.output_tokens is None
+                for item in self.model_attempts
+            )
+            if known
+            else None,
+        }
 
     @model_validator(mode="after")
     def check_tool_metrics(self) -> Self:

@@ -152,4 +152,7 @@ def render_review_summary(summary: dict[str, Any]) -> str:
         "重复候选不重复获得 TP，并留在候选分母；严重级别按匹配根因的原始标签比较。",
         "",
     ]
+    from repoharness.evaluation.reporting import reliability_lines
+
+    lines.extend(reliability_lines(summary))
     return "\n".join(lines)

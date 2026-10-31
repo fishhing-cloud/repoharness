@@ -85,6 +85,17 @@ def save_summary(
         "tool_success_count": _total(rows, "tool_success_count"),
     }
     calls, successes = summary["tool_calls"], summary["tool_success_count"]
+    if any("reliability" in row for row in rows):
+        summary["reliability"] = {
+            name: _total([row.get("reliability", {}) for row in rows], name)
+            for name in (
+                "api_attempts",
+                "model_retries",
+                "incomplete_responses",
+                "incomplete_recoveries",
+                "unknown_usage_attempts",
+            )
+        }
     if review:
         summary.update(
             task_mode="review",
@@ -101,7 +112,12 @@ def save_summary(
         values = [row.get("usage", {}).get(name) for row in rows]
         known = [value for value in values if value is not None]
         summary["usage"][name] = {
-            "known_total": sum(known),
+            "known_total": sum(
+                row.get("usage", {}).get("known_" + name)
+                if row.get("usage", {}).get("known_" + name) is not None
+                else row.get("usage", {}).get(name) or 0
+                for row in rows
+            ),
             "reported_runs": len(known),
             "unknown_runs": attempted - len(known),
         }
@@ -138,3 +154,15 @@ def save_summary(
     if summary["report_ready"]:
         atomic_write(report, render_summary(summary))
     return summary
+
+
+def reliability_lines(summary: dict[str, Any]) -> list[str]:
+    """两种报告共用恢复开销展示；旧汇总没有请求记录时不反推或补零。"""
+    metrics = summary.get("reliability")
+    if not metrics:
+        return []
+    return (
+        ["", "## R1 请求可靠性", ""]
+        + [f"- {name}：{value if value is not None else '未知'}" for name, value in metrics.items()]
+        + ["", "重试和截断恢复均计入模型轮数；未知 usage 不作为零费用。", ""]
+    )

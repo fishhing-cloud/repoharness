@@ -40,7 +40,7 @@ def load_artifact(directory: Path) -> RunArtifact:
         {
             key: value
             for key, value in data.items()
-            if key in RunResult.model_fields and key != "messages"
+            if key in RunResult.model_fields and key not in {"messages", "incomplete_responses"}
         }
     )
     if result.tool_success_count is None:
@@ -76,6 +76,10 @@ def usage(result: RunResult) -> dict[str, int | None]:
             if values and all(value is not None for value in values)
             else None
         )
+        output["known_" + name] = sum(value for value in values if value is not None)
+    output["unknown_attempts"] = sum(
+        item.input_tokens is None or item.output_tokens is None for item in result.usages
+    )
     return output
 
 
@@ -125,6 +129,7 @@ class BenchmarkRunner:
             max_rounds=self.config.max_rounds,
             max_tool_calls=self.config.max_tool_calls,
             max_completion_corrections=self.config.max_completion_corrections,
+            reliability=self.config.reliability,
         )
 
     def _execute(self, case: BenchmarkCase, output: Path, row: dict[str, Any]) -> RunArtifact:
@@ -197,6 +202,7 @@ class BenchmarkRunner:
                 "resolved": None,
                 "output": str(output),
                 "task_mode": "review" if self.config.dataset == "reviewbench" else "fix",
+                "variant": self.config.variant,
             }
             started = time.monotonic()
             print(
@@ -234,6 +240,7 @@ class BenchmarkRunner:
                         model_rounds=artifact.result.rounds,
                         **artifact.result.tool_metrics(),
                         usage=usage(artifact.result),
+                        reliability=artifact.result.reliability_metrics(),
                     )
                     if artifact.result.status == "interrupted":
                         raise KeyboardInterrupt

@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from repoharness.contracts import ModelResponse, RuntimeConfig, ToolCall, ToolDefinition
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.tools.registry import ToolRegistry
@@ -90,7 +89,10 @@ def test_bad_json_becomes_feedback_and_model_can_recover(arguments):
     )
     result = runtime.run("recover")
     assert result.status == "completed"
-    assert model.requests[1][0][-1].content.model_dump(mode="json")["error_type"] == "invalid_arguments"
+    assert (
+        model.requests[1][0][-1].content.model_dump(mode="json")["error_type"]
+        == "invalid_arguments"
+    )
 
 
 def test_unknown_tool_becomes_feedback():
@@ -110,7 +112,9 @@ def test_tool_exception_becomes_feedback():
         [tool_response(echo_call()), ModelResponse(content="done")], [BrokenTool()]
     )
     assert runtime.run("question").status == "completed"
-    assert model.requests[1][0][-1].content.model_dump(mode="json")["error_type"] == "execution_error"
+    assert (
+        model.requests[1][0][-1].content.model_dump(mode="json")["error_type"] == "execution_error"
+    )
 
 
 def test_round_limit_stops_repeating_model():
@@ -166,7 +170,9 @@ def test_reused_id_across_rounds_is_rejected():
 def test_truncated_response_does_not_execute_tools():
     tool = EchoTool()
     runtime, _ = make_runtime(
-        [ModelResponse(tool_calls=[echo_call()], finish_reason="length")], [tool]
+        [ModelResponse(tool_calls=[echo_call()], finish_reason="length")],
+        [tool],
+        RuntimeConfig(max_rounds=1),
     )
     assert runtime.run("question").status == "model_incomplete"
     assert tool.values == []
@@ -226,7 +232,8 @@ def test_invalid_response_still_accounts_reported_usage():
     from repoharness.contracts import TokenUsage
 
     runtime, _ = make_runtime(
-        [ModelResponse(finish_reason="length", usage=TokenUsage(input_tokens=15, output_tokens=3))]
+        [ModelResponse(finish_reason="length", usage=TokenUsage(input_tokens=15, output_tokens=3))],
+        config=RuntimeConfig(max_rounds=1),
     )
     result = runtime.run("question")
     assert result.usages[0].input_tokens == 15

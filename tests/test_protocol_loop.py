@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from repoharness.contracts import RuntimeConfig
 from repoharness.models.model_client import ModelClient
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.tools.read_file import ReadFileTool
@@ -83,7 +84,9 @@ def test_complete_tool_round_trip_using_same_runtime(tmp_path, sdk_call, api_for
         )
     )
     result = AgentRuntime(
-        model, ToolRegistry([ReadFileTool(tmp_path)]), system_prompt="system"
+        model,
+        ToolRegistry([ReadFileTool(tmp_path)]),
+        system_prompt="system",
     ).run("Read the file.")
     assert result.status == "completed"
     assert result.final_text == "final answer"
@@ -127,7 +130,10 @@ def test_truncated_tool_calls_do_not_execute(tmp_path, sdk_call, api_format, rea
         )
     )
     result = AgentRuntime(
-        model, ToolRegistry([ReadFileTool(tmp_path)]), system_prompt="system"
+        model,
+        ToolRegistry([ReadFileTool(tmp_path)]),
+        system_prompt="system",
+        config=RuntimeConfig(max_rounds=1),
     ).run("Read the file.")
     assert result.status == "model_incomplete"
     assert result.tool_counts == 0

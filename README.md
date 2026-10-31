@@ -1,5 +1,9 @@
 # RepoHarness
 
+R1 已加入有限请求重试、输出截断恢复、请求审计及 Review 工具反馈改进。
+使用独立的 `benchmark-r1-fix.json` / `benchmark-r1-review.json`，保留已冻结 B0；
+默认设置、代码阅读与验证边界见 [R1 说明](docs/r1-reliability.md)。
+
 日常工作运行 **main.py**，独立数据集评测运行 **benchmark.py**；三个工作模式仍为
 normal / review / fix。环境在需要执行测试时自动准备，评测结果保存于独立目录。
 配置、源码阅读顺序和两类入口的边界见 [工作与评测说明](docs/work-and-benchmark.md)。

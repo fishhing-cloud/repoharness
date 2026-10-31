@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, Never
 
-from repoharness.contracts import Message, RunResult, TaskMode, ToolCall, ToolResult
+from repoharness.contracts import Message, ModelResponse, RunResult, TaskMode, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.sessions.artifacts import atomic_write, write_json
 from repoharness.workspaces.copy_workspace import TaskWorkspace
@@ -36,6 +36,14 @@ def export_messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
         for call in item["tool_calls"]:
             call.update(export_arguments(call["arguments"]))
     return exported
+
+
+def export_response(response: ModelResponse) -> dict[str, Any]:
+    """截断响应只作为审计数据导出，参数展开供阅读，不作为可执行调用重新加载。"""
+    data = response.model_dump(mode="json")
+    for call in data["tool_calls"]:
+        call.update(export_arguments(call["arguments"]))
+    return data
 
 
 class SessionRecorder:
@@ -95,6 +103,7 @@ class SessionRecorder:
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "messages": export_messages(messages),
                 **(result.tool_metrics() if result is not None else {}),
+                **({"reliability": result.reliability_metrics()} if result is not None else {}),
             },
         )
 
@@ -116,6 +125,34 @@ class SessionRecorder:
             result=result.model_dump(mode="json"),
         )
 
+    def observe_model(self, event: str, details: dict[str, Any]) -> None:
+        """记录每次请求、失败和恢复；残缺响应独立落盘，绝不放入下一轮可执行历史。"""
+        data = dict(details)
+        if event == "model_incomplete":
+            response = ModelResponse.model_validate(data.pop("response"))
+            directory = self.run_dir / "incomplete-responses"
+            directory.mkdir(exist_ok=True)
+            path = directory / f"{self.mode}-turn-{self.turn:04d}-round-{self.round:04d}.json"
+            write_json(path, export_response(response))
+            raw_calls = (
+                response.provider_metadata.get("openai", {})
+                .get("incomplete_message", {})
+                .get("tool_calls")
+            )
+            anthropic_blocks = response.provider_metadata.get("anthropic", {}).get("content")
+            discarded = len(response.tool_calls)
+            if isinstance(raw_calls, list):
+                discarded = len(raw_calls)
+            elif isinstance(anthropic_blocks, list):
+                discarded = sum(block.get("type") == "tool_use" for block in anthropic_blocks)
+            data.update(
+                response_path=str(path),
+                finish_reason=response.finish_reason,
+                tool_calls_discarded=discarded,
+                usage=response.usage.model_dump(mode="json"),
+            )
+        self._record(event, **data)
+
     def record_environment(self, config: TaskConfig, details: dict[str, Any]) -> None:
         """环境按需就绪后更新实际执行配置，并记录当时的 turn 和 round。"""
         self.configuration["execution"] = config.model_dump(mode="json")
@@ -126,13 +163,15 @@ class SessionRecorder:
     def finish(self, result: RunResult) -> None:
         """保存最新完整结果和独立逐轮快照，累计回答在 clear 之后仍然保留。"""
         self.round = result.rounds
-        payload = result.model_dump(mode="json", exclude={"messages"})
+        payload = result.model_dump(mode="json", exclude={"messages", "incomplete_responses"})
         payload.update(
             schema_version=3,
             run_id=self.run_dir.name,
             task_mode=self.mode,
             turn=self.turn,
             messages=export_messages(result.messages),
+            incomplete_responses=[export_response(item) for item in result.incomplete_responses],
+            reliability=result.reliability_metrics(),
         )
         write_json(self.run_dir / "turns" / f"{self.turn:04d}.json", payload)
         write_json(self.run_dir / "run.json", payload)
@@ -145,6 +184,8 @@ class SessionRecorder:
                 "",
                 f"模型轮数：{result.rounds}；工具调用：{result.tool_counts}；"
                 f"工具成功：{result.tool_success_count}/{result.tool_counts}（{rate}）。",
+                f"请求恢复统计：{result.reliability_metrics()}；"
+                "失败请求缺少 usage 时费用未知，不作为零消耗。",
             ]
         )
         if result.error:
@@ -162,4 +203,5 @@ class SessionRecorder:
             status=result.status,
             rounds=result.rounds,
             **result.tool_metrics(),
+            reliability=result.reliability_metrics(),
         )

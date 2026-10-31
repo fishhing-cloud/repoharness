@@ -1,8 +1,0 @@
---- a/pricing/checkout.py
-+++ b/pricing/checkout.py
-@@ -9,4 +9,4 @@
-         raise ValueError("subtotal_cents must be non-negative")
-     if not is_member:
-         return subtotal_cents
--    return subtotal_cents - MEMBER_DISCOUNT_PERCENT
-+    return subtotal_cents * (100 - MEMBER_DISCOUNT_PERCENT) // 100

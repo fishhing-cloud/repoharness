@@ -119,11 +119,13 @@ def build_task_session(
         model=settings.model,
         base_url=settings.base_url,
         max_tokens=settings.max_output_tokens,
+        timeout=settings.reliability.model_timeout_seconds,
     )
     limits = RuntimeConfig(
         max_rounds=settings.max_rounds,
         max_tool_calls=settings.max_tool_calls,
         max_completion_corrections=settings.max_completion_corrections,
+        reliability=settings.reliability,
     )
     recorder = SessionRecorder(
         workspace,
@@ -175,5 +177,6 @@ def build_task_session(
         completion_validator=task.review or task.fix,
         on_run_finished=finish,
         on_checkpoint=recorder.checkpoint,
+        on_model_event=recorder.observe_model,
     )
     return TaskSession(runtime, workspace, task, environment, settings.task_mode)

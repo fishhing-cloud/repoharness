@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from dotenv import dotenv_values
-
-from repoharness.contracts import RuntimeConfig, TaskMode
+from repoharness.contracts import ReliabilityConfig, RuntimeConfig, TaskMode
 
 ApiFormat = Literal["openai", "anthropic"]
 
@@ -37,6 +36,7 @@ class Settings:
     auto_environment: bool = True
     environment_config: Path | None = None
     environment_cache: Path | None = None
+    reliability: ReliabilityConfig = field(default_factory=ReliabilityConfig)
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,12 @@ def load_settings(project_dir: Path) -> Settings:
         max_rounds=int(get("REPOHARNESS_MAX_ROUNDS", "64")),
         max_tool_calls=int(get("REPOHARNESS_MAX_TOOL_CALLS", "128")),
         max_completion_corrections=int(get("REPOHARNESS_MAX_COMPLETION_CORRECTIONS", "2")),
+        reliability=ReliabilityConfig(
+            max_model_retries=int(get("REPOHARNESS_MAX_MODEL_RETRIES", "2")),
+            model_timeout_seconds=float(get("REPOHARNESS_MODEL_TIMEOUT_SECONDS", "120")),
+            max_incomplete_recoveries=int(get("REPOHARNESS_MAX_INCOMPLETE_RECOVERIES", "1")),
+            max_elapsed_seconds=float(get("REPOHARNESS_MAX_ELAPSED_SECONDS", "1800")) or None,
+        ),
     )
     mode = get("REPOHARNESS_TASK_MODE", "normal").strip().lower()
     if mode not in {"normal", "review", "fix"}:
@@ -158,4 +164,5 @@ def load_settings(project_dir: Path) -> Settings:
         auto_environment=auto_value in {"1", "true"},
         environment_config=environment_path,
         environment_cache=cache_path,
+        reliability=limits.reliability,
     )

@@ -88,4 +88,7 @@ def render_fix_summary(summary: dict[str, Any]) -> str:
         "Agent 工件与隐藏评分输出分开保存，评分结果不回传模型。",
         "",
     ]
+    from repoharness.evaluation.reporting import reliability_lines
+
+    lines.extend(reliability_lines(summary))
     return "\n".join(lines)

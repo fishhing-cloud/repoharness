@@ -1,13 +1,32 @@
 """Concrete model client using the official OpenAI and Anthropic Python SDKs."""
 
+import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Sequence, cast
 
 import anthropic
 import openai
-
 from repoharness.contracts import Message, ModelResponse, ToolDefinition
 from repoharness.models import anthropic_message_adapter, openai_message_adapter
 from repoharness.models.errors import ModelError as ModelError
+
+
+def retry_after_seconds(value: str | None) -> float | None:
+    """解析服务端等待秒数或 HTTP 日期；无效值忽略，过长等待由 Runtime 预算拒绝。"""
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            date = parsedate_to_datetime(value)
+            if date.tzinfo is None:
+                date = date.replace(tzinfo=timezone.utc)
+            seconds = (date - datetime.now(timezone.utc)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
 class ModelClient:
@@ -23,6 +42,7 @@ class ModelClient:
         timeout: float = 120,
         max_tokens: int = 8192,
     ) -> None:
+        """创建官方 SDK 客户端；关闭 SDK 隐式重试，由 Runtime 统一控制次数与审计。"""
         if api_format not in {"openai", "anthropic"}:
             raise ValueError("REPOHARNESS_API_FORMAT must be openai or anthropic.")
         if not api_key.strip():
@@ -61,7 +81,7 @@ class ModelClient:
     def complete(
         self, messages: Sequence[Message], tools: Sequence[ToolDefinition]
     ) -> ModelResponse:
-        """Call one official SDK and normalize its reply for the shared Loop."""
+        """发起一次官方 SDK 请求并统一回复或错误分类；本函数不执行工具、不隐藏重试。"""
         try:
             system, wire = self._encode_new_messages(messages)
             # Tools are fixed for this client's lifetime; encode them only once.
@@ -97,13 +117,28 @@ class ModelClient:
                 response_anthropic.model_dump(exclude_unset=True)
             )
         except (openai.APIStatusError, anthropic.APIStatusError) as error:
-            raise ModelError(f"Model HTTP error: {error.status_code}.") from error
+            status = error.status_code
+            raise ModelError(
+                f"Model HTTP error: {status}.",
+                error_type="rate_limit" if status == 429 else "http_error",
+                retryable=status in {408, 409, 429} or 500 <= status < 600,
+                status_code=status,
+                retry_after=retry_after_seconds(error.response.headers.get("retry-after")),
+            ) from error
+        except (openai.APITimeoutError, anthropic.APITimeoutError) as error:
+            raise ModelError(
+                "Model connection failed or timed out.", error_type="timeout", retryable=True
+            ) from error
         except (openai.APIConnectionError, anthropic.APIConnectionError) as error:
-            raise ModelError("Model connection failed or timed out.") from error
+            raise ModelError(
+                "Model connection failed or timed out.", error_type="connection", retryable=True
+            ) from error
         except (openai.APIError, anthropic.APIError) as error:
             raise ModelError("Model SDK request failed.") from error
         except (ValueError, AttributeError) as error:
-            raise ModelError("Model SDK returned an invalid response.") from error
+            raise ModelError(
+                "Model SDK returned an invalid response.", error_type="invalid_response"
+            ) from error
 
     def _encode_new_messages(self, messages: Sequence[Message]) -> tuple[str, list[dict[str, Any]]]:
         """Encode the new suffix, then combine it with the cached wire history."""
