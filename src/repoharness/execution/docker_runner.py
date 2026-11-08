@@ -3,28 +3,32 @@
 import json
 import subprocess
 import threading
+from pathlib import Path
 from uuid import uuid4
 
 from repoharness.execution.config import TaskConfig
 from repoharness.execution.docker_cli import DockerCLI
+from repoharness.execution.output import OUTPUT_BYTES, OutputCapture
 from repoharness.execution.result import ExecutionResult
 from repoharness.execution.selection import TestSelection, selected_entry
 from repoharness.tools.base import ToolError
 from repoharness.workspaces.copy_workspace import TaskWorkspace
-
-OUTPUT_BYTES = 64000
 
 
 class DockerTestRunner:
     """以只读挂载输入、容器内临时副本的方式运行固定入口，原仓库永不挂载。"""
 
     def __init__(
-        self, workspace: TaskWorkspace, config: TaskConfig, cli: DockerCLI | None = None
+        self, workspace: TaskWorkspace, config: TaskConfig, cli: DockerCLI | None = None,
+        *, capture_full_output: bool = False,
     ) -> None:
         """绑定本任务的副本和可信配置，后端仅由应用或测试代码注入。"""
         self.workspace = workspace
         self.config = config
         self.cli = cli or DockerCLI()
+        self.capture_full_output = capture_full_output
+        self._log_path: Path | None = None
+        self._capture: OutputCapture | None = None
 
     def create_arguments(
         self, name: str, image_id: str, spec_path: str, reports_path: str | None = None
@@ -73,20 +77,13 @@ class DockerTestRunner:
             stderr=subprocess.STDOUT,
             shell=False,
         )
-        captured = bytearray()
-        tail = bytearray()
-        total = 0
+        capture = OutputCapture(self._log_path)
+        self._capture = capture
 
         def consume() -> None:
-            """持续排空管道，有界保存开头与末尾，避免长日志挤掉最终错误。"""
-            nonlocal total
+            """读取线程把原始字节流交给有界输出捕获器。"""
             assert process.stdout is not None
-            while chunk := process.stdout.read(8192):
-                total += len(chunk)
-                if len(captured) < OUTPUT_BYTES:
-                    captured.extend(chunk[: OUTPUT_BYTES - len(captured)])
-                tail.extend(chunk)
-                del tail[: max(0, len(tail) - OUTPUT_BYTES // 2)]
+            capture.consume(process.stdout)
 
         reader = threading.Thread(target=consume, daemon=True)
         reader.start()
@@ -109,18 +106,11 @@ class DockerTestRunner:
             raise
         finally:
             reader.join(timeout=5)
+            if reader.is_alive():
+                capture.error = ValueError("输出读取线程未正常结束")
             if process.stdout is not None:
                 process.stdout.close()
-        output = bytes(captured)
-        if total > OUTPUT_BYTES:
-            marker = b"\n... [middle output truncated] ...\n"
-            output = output[: OUTPUT_BYTES - len(marker) - len(tail)] + marker + bytes(tail)
-        # WSL 的启动通知可能是 UTF-16；它不是测试输出，去掉已识别的通知前缀。
-        if self.cli.wsl and output.startswith(b"w\x00s\x00l\x00:"):
-            boundary = output.find(b"\n\x00")
-            if boundary >= 0:
-                output = output[boundary + 2 :]
-        return output.decode("utf-8", errors="replace"), total > OUTPUT_BYTES, timed_out
+        return capture.preview(), capture.total > OUTPUT_BYTES, timed_out
 
     def execute(
         self, entry_name: str, *, selection: TestSelection | None = None
@@ -155,6 +145,8 @@ class DockerTestRunner:
                 break
             except FileExistsError:
                 number += 1
+        self._capture = None
+        self._log_path = report.with_suffix(".log") if self.capture_full_output else None
         creation_attempted = False
         artifacts = report.with_name(report.stem + "-artifacts")
         try:
@@ -185,6 +177,11 @@ class DockerTestRunner:
             result.output, result.output_truncated, result.timed_out = self._attach(
                 name, entry.timeout_seconds
             )
+            if self._capture is not None and self._capture.error is not None:
+                raise ToolError(
+                    "output_persistence_failed",
+                    "测试输出保存或读取失败，不能证明测试完整执行。",
+                )
             inspection = json.loads(self.cli.run(["inspect", name]).stdout)[0]
             state, host = inspection["State"], inspection["HostConfig"]
             result.exit_code = state["ExitCode"]
@@ -240,6 +237,16 @@ class DockerTestRunner:
             result.error_type = "execution_environment_error"
             result.output = "容器执行或状态读取失败，不能把它当作测试通过。"
         finally:
+            if self._capture is not None and self._log_path is not None:
+                result.output_log = (
+                    str(self._log_path)
+                    if self._capture.log_created and self._log_path.is_file() else None
+                )
+                result.output_bytes = self._capture.total
+                result.output_saved_bytes = self._capture.saved
+                result.output_log_truncated = (
+                    self._capture.error is not None or self._capture.saved < self._capture.total
+                )
             if creation_attempted:
                 try:
                     removal = self.cli.run(["rm", "--force", name], check=False)

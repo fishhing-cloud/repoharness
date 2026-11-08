@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Literal
 
 from repoharness.context.conversation import Conversation
+from repoharness.context.manager import ContextManager
+from repoharness.context.state import TaskContextState
 from repoharness.contracts import (
     RunResult,
     RuntimeConfig,
@@ -138,10 +140,25 @@ def build_task_session(
             "max_output_tokens": settings.max_output_tokens,
             "model_client_type": type(model).__name__,
             "runtime": limits.model_dump(),
+            "context": settings.context.model_dump(),
             "tools": [tool.name for tool in tools.definitions()],
             "environment_report": str(environment.report),
             "execution": config.model_dump(mode="json") if settings.task_mode != "normal" else None,
         },
+    )
+    initial_state: dict[str, str] = {}
+    if task.fix is not None:
+        initial_state["workspace_version"] = workspace.version()
+    elif task.review is not None:
+        initial_state = {
+            "base_version": task.review.snapshot.base_version,
+            "head_version": task.review.snapshot.head_version,
+        }
+    context = ContextManager(
+        task.result_store, api_format=settings.api_format,
+        max_output_tokens=settings.max_output_tokens,
+        on_event=recorder.observe_context,
+        task_state=TaskContextState(settings.task_mode, initial_state),
     )
     # 环境状态变化时，统一交给记录器保存。
     environment.on_change = recorder.record_environment
@@ -178,5 +195,6 @@ def build_task_session(
         on_run_finished=finish,
         on_checkpoint=recorder.checkpoint,
         on_model_event=recorder.observe_model,
+        context=context,
     )
     return TaskSession(runtime, workspace, task, environment, settings.task_mode)

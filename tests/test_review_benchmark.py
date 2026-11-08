@@ -182,7 +182,7 @@ def test_calibration_runner_lazy_does_not_prepare_docker(data, tmp_path, monkeyp
 
     monkeypatch.setattr("repoharness.environments.session.TaskEnvironment.prepare", forbidden)
     config = BenchmarkConfig(
-        dataset="reviewbench",
+        mode="review",
         dataset_dir=data,
         task_ids=["sample"],
         output_dir=tmp_path / "benchmark",
@@ -272,7 +272,7 @@ def test_manual_pending_then_score_and_artifact_unchanged(data, tmp_path):
         },
     )
     config = BenchmarkConfig(
-        dataset="reviewbench",
+        mode="review",
         dataset_dir=data,
         task_ids=["sample"],
         output_dir=tmp_path / "scored",
@@ -414,7 +414,9 @@ def test_review_run_uses_shared_loop_and_separate_adjudication(
             elif step == 3:
                 name, args = "read_review_file", {"path": "checkout.py"}
             elif step == 4:
-                evidence_id = messages[-1].content.output["id"]
+                evidence_id = next(
+                    m.content for m in reversed(messages) if m.role == "tool"
+                ).output["id"]
                 name, args = (
                     "submit_findings",
                     {
@@ -449,7 +451,7 @@ def test_review_run_uses_shared_loop_and_separate_adjudication(
     monkeypatch.setattr("repoharness.tasks.runner.ModelClient", ReviewModel)
     monkeypatch.setattr("repoharness.environments.session.TaskEnvironment.prepare", prepare)
     config = BenchmarkConfig(
-        dataset="reviewbench",
+        mode="review",
         dataset_dir=data,
         task_ids=["sample"],
         operation="run",
@@ -467,8 +469,8 @@ def test_review_run_uses_shared_loop_and_separate_adjudication(
     assert not (runner.directory / "summary.md").is_file()
 
 
-@pytest.mark.parametrize("dataset, mode", [("swebench_lite", "fix"), ("reviewbench", "review")])
-def test_campaign_config_snapshot_matches_task_mode(tmp_path, dataset, mode):
+@pytest.mark.parametrize("mode", ["fix", "review"])
+def test_campaign_config_snapshot_matches_task_mode(tmp_path, mode):
     """两类评测的配置快照名称对应模式，校准不依赖模型、Docker 或真实数据。"""
     from repoharness.evaluation.datasets import dataset_adapter
     from repoharness.evaluation.fix_dataset import SWEBenchLiteAdapter
@@ -478,14 +480,18 @@ def test_campaign_config_snapshot_matches_task_mode(tmp_path, dataset, mode):
             raise ValueError("工程测试：只检查保存配置的公共边界")
 
     spec = BenchmarkConfig(
-        dataset=dataset, dataset_dir=tmp_path / "data", task_ids=["sample"],
-        output_dir=tmp_path / "results", operation="calibrate",
+        mode=mode,
+        dataset_dir=tmp_path / "data",
+        task_ids=["sample"],
+        output_dir=tmp_path / "results",
+        operation="calibrate",
     )
     runner = BenchmarkRunner(spec, adapter=Adapter())
     runner.run()
     snapshot = json.loads((runner.directory / f"benchmark-{mode}.json").read_text())
-    assert snapshot["dataset"] == dataset
+    assert snapshot["mode"] == mode
+    assert "dataset" not in snapshot
     other_mode = "fix" if mode == "review" else "review"
     assert not (runner.directory / f"benchmark-{other_mode}.json").exists()
     expected = ReviewBenchAdapter if mode == "review" else SWEBenchLiteAdapter
-    assert isinstance(dataset_adapter(dataset, tmp_path), expected)
+    assert isinstance(dataset_adapter(mode, tmp_path), expected)

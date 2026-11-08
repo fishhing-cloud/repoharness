@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 
 import pytest
+
 from repoharness import app
 from repoharness.contracts import ModelResponse, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
@@ -28,7 +29,7 @@ from tests.fakes import ScriptedModel
 class RecordingRunner(DockerTestRunner):
     """只按预设结果反馈，不执行仓库代码；真实 Docker 由单独演示验收。"""
 
-    def __init__(self, workspace, config, cli=None):
+    def __init__(self, workspace, config, cli=None, *, capture_full_output=False):
         """记录测试绑定的版本，并允许模拟失败、中断和错误版本。"""
         self.workspace = workspace
         self.config = config
@@ -392,8 +393,10 @@ def test_shared_loop_rejects_premature_completion_and_repairs_failed_submission(
     fix = runtime.completion_validator
     assert isinstance(fix, FixSession)
     assert len(fix.verification_runs) == 2 and fix.attempts == 2
-    assert "完成校验未通过" in model.requests[1][0][-1].content
-    feedback = model.requests[3][0][-1].content.model_dump(mode="json")
+    assert any("完成校验未通过" in m.content for m in model.requests[1][0] if m.role == "user")
+    feedback = next(
+        m.content for m in reversed(model.requests[3][0]) if m.role == "tool"
+    ).model_dump(mode="json")
     assert not feedback["ok"] and "AssertionError" in feedback["output"]["test_result"]["output"]
     for name in (
         "patch.diff",

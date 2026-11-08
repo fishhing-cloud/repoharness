@@ -13,6 +13,7 @@ from repoharness.tools.list_files import ListFilesTool
 from repoharness.tools.read_file import ReadFileTool
 from repoharness.tools.registry import ToolRegistry
 from repoharness.tools.search_text import SearchTextTool
+
 from tests.fakes import ScriptedModel
 
 
@@ -328,7 +329,7 @@ def test_parameter_failure_can_be_corrected_in_next_round(registry):
 
 
 def test_application_registers_fixed_tools(repository, monkeypatch):
-    """默认普通模式固定注册四个只读工具，编辑和测试由对应任务模式装配。"""
+    """默认普通模式注册仓库只读工具及公开结果回读工具，编辑和测试由对应任务模式装配。"""
     from repoharness.settings import Settings
 
     monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: ScriptedModel([]))
@@ -347,6 +348,7 @@ def test_application_registers_fixed_tools(repository, monkeypatch):
         "find_files",
         "search_text",
         "read_file",
+        "read_tool_result",
     }
 
 

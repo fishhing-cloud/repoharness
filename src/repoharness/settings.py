@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Literal, cast
 
 from dotenv import dotenv_values
+
+from repoharness.context.schemas import ContextConfig
 from repoharness.contracts import ReliabilityConfig, RuntimeConfig, TaskMode
 
 ApiFormat = Literal["openai", "anthropic"]
@@ -37,6 +39,7 @@ class Settings:
     environment_config: Path | None = None
     environment_cache: Path | None = None
     reliability: ReliabilityConfig = field(default_factory=ReliabilityConfig)
+    context: ContextConfig = field(default_factory=ContextConfig)
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,15 @@ def load_settings(project_dir: Path) -> Settings:
     workspace = workspace.resolve()
     if not workspace.is_dir():
         raise ValueError("REPOHARNESS_WORKSPACE 必须指向一个已存在的文件夹。")
+    context = ContextConfig(
+        history_trigger_tokens=int(get("REPOHARNESS_CONTEXT_HISTORY_TRIGGER_TOKENS", "48000")),
+        recent_tool_batches=int(get("REPOHARNESS_CONTEXT_RECENT_TOOL_BATCHES", "4")),
+        max_input_tokens=int(get("REPOHARNESS_CONTEXT_MAX_INPUT_TOKENS", "160000")),
+        model_context_tokens=int(get("REPOHARNESS_MODEL_CONTEXT_TOKENS", "1000000")) or None,
+        tool_result_chars=int(get("REPOHARNESS_TOOL_RESULT_CHARS", "6000")),
+        test_result_chars=int(get("REPOHARNESS_TEST_RESULT_CHARS", "4000")),
+    )
+    context.input_limit(connection.max_output_tokens)
     limits = RuntimeConfig(
         max_rounds=int(get("REPOHARNESS_MAX_ROUNDS", "64")),
         max_tool_calls=int(get("REPOHARNESS_MAX_TOOL_CALLS", "128")),
@@ -165,4 +177,5 @@ def load_settings(project_dir: Path) -> Settings:
         environment_config=environment_path,
         environment_cache=cache_path,
         reliability=limits.reliability,
+        context=context,
     )

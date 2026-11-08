@@ -1,5 +1,5 @@
 {
-  "dataset": "reviewbench",
+  "mode": "review",
   "dataset_dir": "..\\repo_harness_data",
   "task_ids": [
     "allan-mobley-jr__gimmes-468",
@@ -14,7 +14,7 @@
   "operation": "run",
   "repeats": 1,
   "seed": 42,
-  "output_dir": "..\\repo_harness_data\\benchmark-runs",
+  "output_dir": "../repo_harness_data/benchmark-runs",
   "environment_cache": "..\\repo_harness_data\\environments",
   "docker_backend": "auto",
   "wsl_distro": "Ubuntu",
@@ -28,7 +28,7 @@
     "judge_model": null,
     "max_judge_attempts": 2
   },
-  "variant": "R1",
+  "variant": "RepoHarness",
   "reliability": {
     "max_model_retries": 2,
     "retry_delay_seconds": 1,
@@ -36,5 +36,12 @@
     "model_timeout_seconds": 120,
     "max_incomplete_recoveries": 1,
     "max_elapsed_seconds": 1800
+  },
+  "context": {
+    "history_trigger_tokens": 48000,
+    "recent_tool_batches": 4,
+    "max_input_tokens": 160000,
+    "tool_result_chars": 6000,
+    "test_result_chars": 4000
   }
 }

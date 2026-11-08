@@ -230,13 +230,6 @@ class FixEvaluator:
                     "rounds": run.rounds,
                     **run.tool_metrics(),
                 }
-                result["usage"] = {}
-                for name in ("input_tokens", "output_tokens"):
-                    values = [getattr(usage, name) for usage in run.usages]
-                    result["usage"][name] = (
-                        sum(values)
-                        if values and all(value is not None for value in values)
-                        else None
-                    )
+                result["usage"] = run.usage_metrics()
             write_json(output / "evaluation.json", result)
         return result

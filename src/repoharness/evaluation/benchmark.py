@@ -67,20 +67,8 @@ def load_artifact(directory: Path) -> RunArtifact:
 
 
 def usage(result: RunResult) -> dict[str, int | None]:
-    """累加实际 API usage；任一调用缺失时总值保持未知，另由原始日志解释。"""
-    output: dict[str, int | None] = {}
-    for name in ("input_tokens", "output_tokens"):
-        values = [getattr(item, name) for item in result.usages]
-        output[name] = (
-            sum(value for value in values if value is not None)
-            if values and all(value is not None for value in values)
-            else None
-        )
-        output["known_" + name] = sum(value for value in values if value is not None)
-    output["unknown_attempts"] = sum(
-        item.input_tokens is None or item.output_tokens is None for item in result.usages
-    )
-    return output
+    """供已有调用方读取运行用量，统计规则统一由 RunResult 维护。"""
+    return result.usage_metrics()
 
 
 class BenchmarkRunner:
@@ -99,7 +87,7 @@ class BenchmarkRunner:
         self.config = config
         self.model = model
         self.adapter = adapter or dataset_adapter(
-            config.dataset, config.dataset_dir, review=config.review, model=model
+            config.mode, config.dataset_dir, review=config.review, model=model
         )
         self.directory = config.output_dir / uuid4().hex
         self.cache = config.environment_cache or config.output_dir / "environment-cache"
@@ -130,6 +118,7 @@ class BenchmarkRunner:
             max_tool_calls=self.config.max_tool_calls,
             max_completion_corrections=self.config.max_completion_corrections,
             reliability=self.config.reliability,
+            context=self.config.context,
         )
 
     def _execute(self, case: BenchmarkCase, output: Path, row: dict[str, Any]) -> RunArtifact:
@@ -184,7 +173,7 @@ class BenchmarkRunner:
         snapshot["model"] = (
             {"model": self.model.model, "api_format": self.model.api_format} if self.model else None
         )
-        task_mode = "review" if self.config.dataset == "reviewbench" else "fix"
+        task_mode = self.config.mode
         write_json(self.directory / f"benchmark-{task_mode}.json", snapshot)
         write_json(
             self.directory / "schedule.json",
@@ -201,7 +190,7 @@ class BenchmarkRunner:
                 "status": "running",
                 "resolved": None,
                 "output": str(output),
-                "task_mode": "review" if self.config.dataset == "reviewbench" else "fix",
+                "task_mode": self.config.mode,
                 "variant": self.config.variant,
             }
             started = time.monotonic()
@@ -239,8 +228,10 @@ class BenchmarkRunner:
                         runtime_status=artifact.result.status,
                         model_rounds=artifact.result.rounds,
                         **artifact.result.tool_metrics(),
-                        usage=usage(artifact.result),
+                        usage=artifact.result.usage_metrics(),
                         reliability=artifact.result.reliability_metrics(),
+                        context_metrics=artifact.result.context_metrics.model_dump()
+                        if artifact.result.context_metrics is not None else None,
                     )
                     if artifact.result.status == "interrupted":
                         raise KeyboardInterrupt

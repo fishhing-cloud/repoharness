@@ -4,7 +4,8 @@ import json
 
 import pytest
 from pydantic import ValidationError
-from repoharness.contracts import ModelResponse, RunResult, RuntimeConfig, ToolCall
+
+from repoharness.contracts import ModelResponse, RunResult, RuntimeConfig, TokenUsage, ToolCall
 from repoharness.evaluation.benchmark import load_artifact
 from repoharness.evaluation.reporting import save_summary
 from repoharness.execution.config import TaskConfig
@@ -254,3 +255,45 @@ def test_legacy_artifact_recovers_only_when_recorded_outcomes_match_count(tmp_pa
     data["tool_counts"] = 1
     (tmp_path / "run.json").write_text(json.dumps(data))
     assert load_artifact(tmp_path).result.tool_success_count is None
+
+
+@pytest.mark.parametrize(
+    "usages, expected_input, expected_output, missing_input, missing_output",
+    [
+        ([TokenUsage(), TokenUsage(input_tokens=100, output_tokens=20)], 100, 20, 1, 1),
+        ([TokenUsage(input_tokens=100), TokenUsage(input_tokens=200, output_tokens=30)],
+         300, 30, 0, 1),
+        ([TokenUsage(), TokenUsage()], None, None, 2, 2),
+        ([TokenUsage(input_tokens=0, output_tokens=0)], 0, 0, 0, 0),
+    ],
+)
+def test_usage_retains_successful_responses_with_partial_missing_fields(
+    usages, expected_input, expected_output, missing_input, missing_output
+):
+    """超时前后成功响应均累计；输入输出分别识别缺失，真实零与未知保持区分。"""
+    result = RunResult(status="completed", usages=usages)
+    metrics = result.usage_metrics()
+    assert metrics["input_tokens"] == expected_input
+    assert metrics["output_tokens"] == expected_output
+    assert metrics["missing_input_tokens"] == missing_input
+    assert metrics["missing_output_tokens"] == missing_output
+
+
+def test_summary_includes_successful_retry_usage_and_marks_missing_attempts(tmp_path):
+    """部分缺失运行继续贡献成功调用用量，两个报告渲染器使用同一缺失标记。"""
+    from repoharness.evaluation.reporting import _run_usage_text
+
+    partial = RunResult(status="completed", usages=[
+        TokenUsage(input_tokens=200, output_tokens=40), TokenUsage(),
+        TokenUsage(input_tokens=300, output_tokens=60),
+    ]).usage_metrics()
+    summary = save_summary(tmp_path, "run", [row(), row("retry", usage=partial)], 2)
+    assert summary["usage"]["input_tokens"] == {
+        "known_total": 600, "reported_runs": 2, "partial_runs": 1,
+        "unknown_runs": 0, "unknown_attempts": 1,
+    }
+    assert summary["usage"]["output_tokens"]["known_total"] == 120
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "600（已知部分；1 次调用用量缺失）" in text
+    assert "500（已知部分；1 次调用缺失）" in text
+    assert _run_usage_text(partial, "output_tokens") == "100（已知部分；1 次调用缺失）"

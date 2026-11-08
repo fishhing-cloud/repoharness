@@ -54,7 +54,7 @@ def percentage(value: float | None) -> str:
 
 def render_review_summary(summary: dict[str, Any]) -> str:
     """生成 Review 清洁评测报告，保留公共预算指标及模型代理评分的边界说明。"""
-    from repoharness.evaluation.reporting import _tool_text, _usage_text
+    from repoharness.evaluation.reporting import _run_usage_text, _tool_text, _usage_text
 
     calibration = summary["operation"] == "calibrate"
     metrics = summary["review_metrics"]
@@ -122,12 +122,11 @@ def render_review_summary(summary: dict[str, Any]) -> str:
     ]
     for row in summary["rows"]:
         usage = row.get("usage", {})
-        inputs, outputs = usage.get("input_tokens"), usage.get("output_tokens")
         lines.append(
             f"|{row['task_id']}|{row['repeat']}|{row.get('runtime_status', 'N/A')}|"
             f"{row.get('model_rounds', '未知')}|{row.get('tool_calls', '未知')}|{_tool_text(row)}|"
-            f"{inputs if inputs is not None else '未知'} / "
-            f"{outputs if outputs is not None else '未知'}|"
+            f"{_run_usage_text(usage, 'input_tokens')} / "
+            f"{_run_usage_text(usage, 'output_tokens')}|"
         )
     judge_calls = sum(row.get("judge", {}).get("calls", 0) for row in summary["rows"])
     lines += [
@@ -152,7 +151,8 @@ def render_review_summary(summary: dict[str, Any]) -> str:
         "重复候选不重复获得 TP，并留在候选分母；严重级别按匹配根因的原始标签比较。",
         "",
     ]
-    from repoharness.evaluation.reporting import reliability_lines
+    from repoharness.evaluation.reporting import context_lines, reliability_lines
 
     lines.extend(reliability_lines(summary))
+    lines.extend(context_lines(summary))
     return "\n".join(lines)

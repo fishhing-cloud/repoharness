@@ -3,6 +3,8 @@
 import json
 
 import pytest
+
+from repoharness.contracts import RunResult, TokenUsage
 from repoharness.evaluation.fix import FixEvaluator, grade_group, read_junit
 from repoharness.evaluation.patches import apply_patch
 from repoharness.execution.config import TaskConfig
@@ -118,7 +120,19 @@ def test_evaluation_uses_fresh_private_copy_and_full_report(tmp_path, monkeypatc
         )
 
     monkeypatch.setattr("repoharness.evaluation.fix.DockerTestRunner.execute", execute)
-    result = FixEvaluator(task, TaskConfig()).evaluate(PATCH if fixed else "", tmp_path / "output")
+    run = RunResult(status="completed", usages=[
+        TokenUsage(input_tokens=100, output_tokens=20), TokenUsage(),
+        TokenUsage(input_tokens=200, output_tokens=30),
+    ])
+    result = FixEvaluator(task, TaskConfig()).evaluate(
+        PATCH if fixed else "", tmp_path / "output", run=run
+    )
+    # 隐藏评分落盘也复用同一份已知用量统计，不能再次覆盖成未知。
+    assert result["usage"] == run.usage_metrics()
+    assert result["usage"]["input_tokens"] == 300
+    assert result["usage"]["unknown_attempts"] == 1
+    saved = json.loads((tmp_path / "output/evaluation.json").read_text(encoding="utf-8"))
+    assert saved["usage"] == result["usage"]
     assert result["resolved"] == fixed
     assert result["status"] == ("resolved" if fixed else "unresolved")
     assert (task / "repo/tests/test_code.py").read_text() == "assert True\n"

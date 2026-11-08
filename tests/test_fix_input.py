@@ -5,6 +5,7 @@ import os
 from dataclasses import replace
 
 import pytest
+
 from repoharness import app
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import ModelResponse
@@ -133,7 +134,7 @@ def test_first_model_request_contains_fixed_input_and_start_command(settings, is
     # 此处只核对输入和停止工件，没有编辑或提交，因此不应声称修复完成。
     assert result.status == "validation_failed"
     messages = model.requests[0][0]
-    assert messages[-1].content == "开始修复"
+    assert any(m.content == "开始修复" for m in messages if m.role == "user")
     assert all(
         value in messages[0].content
         for value in (
@@ -177,7 +178,9 @@ def test_snapshot_survives_input_file_change_follow_up_and_context_clear(
     assert fix.issue.model_dump(mode="json") == issue
     assert json.loads((fix.run_dir / "fix-input.json").read_text(encoding="utf-8")) == issue
     assert "已在外部改变" not in model.requests[1][0][0].content
-    assert model.requests[1][0][-1].content == "补充约束：只改 sample.py"
+    assert any(
+        m.content == "补充约束：只改 sample.py" for m in model.requests[1][0] if m.role == "user"
+    )
     assert (
         json.loads((fix.run_dir / "fix-result.json").read_text(encoding="utf-8"))["task"] == issue
     )

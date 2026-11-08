@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError
+
 from repoharness.contracts import TaskMode, ToolCall, ToolOutput, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.execution.selection import TestSelection, validate_targets
@@ -13,7 +14,7 @@ from repoharness.tools.base import Tool, ToolError
 from repoharness.tools.workspace import match_pattern, resolve_path, validate_pattern
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
-READ_TOOLS = {"list_files", "find_files", "read_file", "search_text"}
+READ_TOOLS = {"list_files", "find_files", "read_file", "search_text", "read_tool_result"}
 REVIEW_TOOLS = {"get_review_diff", "read_review_file", "submit_findings"}
 FIX_TOOLS = {"get_fix_diff", "submit_fix"}
 PROTECTED = (

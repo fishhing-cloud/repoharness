@@ -5,7 +5,12 @@ from typing import Any
 
 def render_fix_summary(summary: dict[str, Any]) -> str:
     """用结果、资源与耗时三张窄表展示完整指标，参考校准与 Agent 成绩分开解释。"""
-    from repoharness.evaluation.reporting import _group_text, _tool_text, _usage_text
+    from repoharness.evaluation.reporting import (
+        _group_text,
+        _run_usage_text,
+        _tool_text,
+        _usage_text,
+    )
 
     calibration = summary["operation"] == "calibrate"
     scored = summary["calibration_metrics"]["reference"] if calibration else summary
@@ -61,13 +66,11 @@ def render_fix_summary(summary: dict[str, Any]) -> str:
     ]
     for row in summary["rows"]:
         usage = row.get("usage", {})
-        inputs = usage.get("input_tokens")
-        outputs = usage.get("output_tokens")
         lines.append(
             f"|{row['task_id']}|{row['repeat']}|{row.get('model_rounds', '未知')}|"
             f"{row.get('tool_calls', '未知')}|{_tool_text(row)}|"
-            f"{inputs if inputs is not None else '未知'} / "
-            f"{outputs if outputs is not None else '未知'}|"
+            f"{_run_usage_text(usage, 'input_tokens')} / "
+            f"{_run_usage_text(usage, 'output_tokens')}|"
         )
     lines += [
         "",
@@ -88,7 +91,8 @@ def render_fix_summary(summary: dict[str, Any]) -> str:
         "Agent 工件与隐藏评分输出分开保存，评分结果不回传模型。",
         "",
     ]
-    from repoharness.evaluation.reporting import reliability_lines
+    from repoharness.evaluation.reporting import context_lines, reliability_lines
 
     lines.extend(reliability_lines(summary))
+    lines.extend(context_lines(summary))
     return "\n".join(lines)

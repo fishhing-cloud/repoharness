@@ -104,6 +104,8 @@ class SessionRecorder:
                 "messages": export_messages(messages),
                 **(result.tool_metrics() if result is not None else {}),
                 **({"reliability": result.reliability_metrics()} if result is not None else {}),
+                "context_metrics": result.context_metrics.model_dump()
+                if result is not None and result.context_metrics is not None else None,
             },
         )
 
@@ -124,6 +126,10 @@ class SessionRecorder:
             **export_arguments(call.arguments),
             result=result.model_dump(mode="json"),
         )
+
+    def observe_context(self, event: str, details: dict[str, Any]) -> None:
+        """记录发送视图和原文引用；估算值明确区别于模型的实际 usage。"""
+        self._record(event, **details)
 
     def observe_model(self, event: str, details: dict[str, Any]) -> None:
         """记录每次请求、失败和恢复；残缺响应独立落盘，绝不放入下一轮可执行历史。"""
@@ -172,6 +178,7 @@ class SessionRecorder:
             messages=export_messages(result.messages),
             incomplete_responses=[export_response(item) for item in result.incomplete_responses],
             reliability=result.reliability_metrics(),
+            context_metrics=result.context_metrics.model_dump() if result.context_metrics else None,
         )
         write_json(self.run_dir / "turns" / f"{self.turn:04d}.json", payload)
         write_json(self.run_dir / "run.json", payload)
@@ -188,6 +195,8 @@ class SessionRecorder:
                 "失败请求缺少 usage 时费用未知，不作为零消耗。",
             ]
         )
+        if result.context_metrics is not None:
+            lines.extend(["", f"上下文预算统计（估算）：{result.context_metrics.model_dump()}"])
         if result.error:
             lines.extend(["", "停止原因：" + result.error])
         self._answers[self.turn] = "\n".join(lines)
@@ -204,4 +213,5 @@ class SessionRecorder:
             rounds=result.rounds,
             **result.tool_metrics(),
             reliability=result.reliability_metrics(),
+            context_metrics=result.context_metrics.model_dump() if result.context_metrics else None,
         )

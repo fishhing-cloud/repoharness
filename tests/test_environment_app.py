@@ -4,6 +4,7 @@ import json
 import os
 
 import pytest
+
 from repoharness import app
 from repoharness.contracts import ModelResponse, ToolCall
 from repoharness.environments.manager import EnvironmentManager, PreparedEnvironment
@@ -147,7 +148,7 @@ def test_preparation_failure_returns_tool_feedback(tmp_path, monkeypatch):
     monkeypatch.setattr("repoharness.tasks.runner.ModelClient", lambda **kwargs: model)
     session = build_task_session(configuration(tmp_path))
     artifact = session.run("测试")
-    observation = model.requests[1][0][-1].content
+    observation = next(m.content for m in reversed(model.requests[1][0]) if m.role == "tool")
     assert not observation.ok and observation.error_type == "environment_build_failed"
     assert artifact.result.status == "validation_failed"
     assert json.loads(session.environment.report.read_text())["status"] == "failed"

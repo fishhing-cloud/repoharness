@@ -3,6 +3,7 @@
 from typing import Any
 
 from pydantic import BaseModel, Field
+
 from repoharness.execution.selection import TestSelection
 
 
@@ -17,6 +18,10 @@ class ExecutionResult(BaseModel):
     error_type: str | None = None
     output: str = ""
     output_truncated: bool = False
+    output_log: str | None = None
+    output_bytes: int | None = None
+    output_saved_bytes: int | None = None
+    output_log_truncated: bool | None = None
     timed_out: bool = False
     workspace_version: str
     image_id: str | None = None

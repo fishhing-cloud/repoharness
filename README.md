@@ -1,15 +1,15 @@
 # RepoHarness
 
-R1 已加入有限请求重试、输出截断恢复、请求审计及 Review 工具反馈改进。
-使用独立的 `benchmark-r1-fix.json` / `benchmark-r1-review.json`，保留已冻结 B0；
-默认设置、代码阅读与验证边界见 [R1 说明](docs/r1-reliability.md)。
+实现有限请求重试、输出截断恢复、请求审计及 Review 工具反馈。
+工作与评测共用四层上下文，历史整理默认在单次请求达到 48,000 估算 Token 时触发。
+评测统一读取 `benchmark.json`，直接在文件中调整数据集、任务 ID 和上下文参数。
 
 日常工作运行 **main.py**，独立数据集评测运行 **benchmark.py**；三个工作模式仍为
 normal / review / fix。环境在需要执行测试时自动准备，评测结果保存于独立目录。
 配置、源码阅读顺序和两类入口的边界见 [工作与评测说明](docs/work-and-benchmark.md)。
 
 Review 的 8 个开发任务、固定公开数据来源、人工/模型辅助评分与环境选项已接入同一入口。
-Fix 使用 `benchmark-fix.json`，Review 使用 `benchmark-review.json`；见
+Fix 和 Review 共用 `benchmark.json`，通过 `mode` 和对应的 `task_ids` 选择；见
 [Review 数据与评测说明](docs/review-benchmark.md)、[指标计算与模块对应](docs/review-metrics-and-layout.md)。Review 使用问题匹配指标，不使用 Fix 的 F2P/P2P。
 
 评测在整轮完成且环境/评分正常后生成 summary.md，展示 F2P/P2P、任务成功率、模型轮数、
@@ -138,3 +138,19 @@ ToolResult 和 Conversation 直接保存工具对象，到模型适配器和文�
 已删除 sessions/serialization.py 的递归展开逻辑，不再重复生成 task-config.json；
 完整执行配置统一保存在 run-config.json.execution。
 详见 [工具结果数据流](docs/structured-tool-results.md)。
+
+
+## 四层上下文
+
+任务约束、版本化任务状态、历史整理、工具原文归档与分页回读固定接入共享运行流程。
+普通工具结果超过 6,000 字符、测试类结果超过 4,000 字符时发送有界预览。
+历史整理默认在单次请求达到 48,000 估算 Token 时触发，保护最近 4 个完整工具批次、
+尚未送达结果与最新未解决工具错误。原始会话和工具配对继续供校验与审计。
+
+日常运行在 .env 设置 REPOHARNESS_CONTEXT_HISTORY_TRIGGER_TOKENS。
+评测统一读取 benchmark.json。在 context.history_trigger_tokens 中直接设置
+32000、48000、64000 或其他小于有效输入硬上限的值，然后运行 benchmark.py。
+mode 设置为 fix 或 review，task_ids 填写对应任务 ID。
+模型窗口按实际服务规格声明。每次运行自动创建独立结果目录。
+
+阈值依据、回读方法和统计含义见 [上下文工程](docs/context-output-budget.md)。

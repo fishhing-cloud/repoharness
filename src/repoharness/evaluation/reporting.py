@@ -47,9 +47,22 @@ def _tool_text(data: dict[str, Any]) -> str:
 
 def _usage_text(data: dict[str, Any]) -> str:
     """显示已知 Token 总量及缺失覆盖情况，不把已知部分冒充完整总量。"""
+    details = []
+    if data.get("unknown_attempts"):
+        details.append(f"{data['unknown_attempts']} 次调用用量缺失")
     if data["unknown_runs"]:
-        return f"未知（已知部分 {data['known_total']}；{data['unknown_runs']} 次运行缺失）"
-    return str(data["known_total"])
+        details.append(f"{data['unknown_runs']} 次运行用量未知")
+    suffix = "（已知部分；" + "；".join(details) + "）" if details else ""
+    return str(data["known_total"]) + suffix
+
+
+def _run_usage_text(usage: dict[str, Any], name: str) -> str:
+    """逐项展示成功响应的实际用量，并明确该项是否仍有缺失调用。"""
+    value = usage.get(name)
+    if value is None:
+        return "未知"
+    missing = usage.get("missing_" + name, usage.get("unknown_attempts", 0)) or 0
+    return f"{value}（已知部分；{missing} 次调用缺失）" if missing else str(value)
 
 
 def render_summary(summary: dict[str, Any]) -> str:
@@ -96,6 +109,21 @@ def save_summary(
                 "unknown_usage_attempts",
             )
         }
+    context_rows = [row.get("context_metrics") for row in rows]
+    if any(value is not None for value in context_rows):
+        known_context = [value for value in context_rows if isinstance(value, dict)]
+        summary["context_metrics"] = {
+            name: sum(value.get(name, 0) for value in known_context)
+            for name in ("requests_prepared", "persisted_results", "previewed_results",
+                         "reread_calls", "budget_exceeded", "history_compacted_results",
+                         "history_archive_skips")
+        }
+        summary["context_metrics"].update(
+            reported_runs=len(known_context), unknown_runs=len(rows) - len(known_context),
+            peak_estimated_input_tokens=max(
+                (value.get("peak_estimated_input_tokens", 0) for value in known_context), default=0
+            ),
+        )
     if review:
         summary.update(
             task_mode="review",
@@ -111,6 +139,12 @@ def save_summary(
     for name in ("input_tokens", "output_tokens"):
         values = [row.get("usage", {}).get(name) for row in rows]
         known = [value for value in values if value is not None]
+        missing = [
+            row.get("usage", {}).get(
+                "missing_" + name, row.get("usage", {}).get("unknown_attempts", 0)
+            ) or 0
+            for row in rows
+        ]
         summary["usage"][name] = {
             "known_total": sum(
                 row.get("usage", {}).get("known_" + name)
@@ -119,7 +153,11 @@ def save_summary(
                 for row in rows
             ),
             "reported_runs": len(known),
+            "partial_runs": sum(
+                value is not None and count > 0 for value, count in zip(values, missing)
+            ),
             "unknown_runs": attempted - len(known),
+            "unknown_attempts": sum(missing),
         }
     for group in ("FAIL_TO_PASS", "PASS_TO_PASS"):
         summary[group] = None if review else _group(rows, group)
@@ -162,7 +200,17 @@ def reliability_lines(summary: dict[str, Any]) -> list[str]:
     if not metrics:
         return []
     return (
-        ["", "## R1 请求可靠性", ""]
+        ["", "## 请求可靠性", ""]
         + [f"- {name}：{value if value is not None else '未知'}" for name, value in metrics.items()]
         + ["", "重试和截断恢复均计入模型轮数；未知 usage 不作为零费用。", ""]
     )
+
+
+def context_lines(summary: dict[str, Any]) -> list[str]:
+    """展示上下文整理统计，估算输入峰值不混入实际 usage 或费用。"""
+    metrics = summary.get("context_metrics")
+    if not metrics:
+        return []
+    return (["", "## 工具输出与上下文预算", ""]
+            + [f"- {name}：{value}" for name, value in metrics.items()]
+            + ["", "peak_estimated_input_tokens 是预算估算；实际 Token 仍以 usage 为准。", ""])

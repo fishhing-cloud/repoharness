@@ -4,6 +4,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+from repoharness.context.schemas import ContextMetrics
+
 
 class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -117,6 +119,7 @@ RunStatus = Literal[
     "validation_failed",
     "artifact_error",
     "time_limit",
+    "context_limit",
 ]
 
 
@@ -134,6 +137,21 @@ class RunResult(Contract):
     error: str | None = None
     model_attempts: list[ModelAttempt] = Field(default_factory=list)
     incomplete_responses: list[ModelResponse] = Field(default_factory=list)
+    context_metrics: ContextMetrics | None = None
+
+    def usage_metrics(self) -> dict[str, int | None]:
+        """累计 API 已报告的用量；失败请求单独计数，全部缺失时保留未知。"""
+        output: dict[str, int | None] = {}
+        for name in ("input_tokens", "output_tokens"):
+            values = [getattr(item, name) for item in self.usages]
+            known = [value for value in values if value is not None]
+            output[name] = sum(known) if known else None
+            output["known_" + name] = sum(known)
+            output["missing_" + name] = len(values) - len(known)
+        output["unknown_attempts"] = sum(
+            item.input_tokens is None or item.output_tokens is None for item in self.usages
+        )
+        return output
 
     def reliability_metrics(self) -> dict[str, int | None]:
         """新运行按实际请求记录统计；旧工件缺失记录时保持未知，不伪造零重试。"""

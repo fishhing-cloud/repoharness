@@ -17,7 +17,7 @@ def main(project_dir: Path | None = None) -> int:
     name = (
         os.getenv("REPOHARNESS_BENCHMARK_CONFIG")
         or values.get("REPOHARNESS_BENCHMARK_CONFIG")
-        or "benchmark-fix.json"
+        or "benchmark.json"
     )
     path = Path(name).expanduser()
     if not path.is_absolute():
@@ -28,14 +28,14 @@ def main(project_dir: Path | None = None) -> int:
             load_model_settings(project_dir, values=values)
             if config.operation == "run"
             or (
-                config.dataset == "reviewbench"
+                config.mode == "review"
                 and config.operation == "score"
                 and config.review.matching == "llm"
             )
             else None
         )
         runner = BenchmarkRunner(config, model=model)
-        print(f"独立评测 | {config.dataset} | {config.operation}")
+        print(f"独立评测 | {config.mode} | {config.operation}")
         print(f"结果目录：{runner.directory}")
         summary = runner.run()
     except (ValueError, OSError) as error:

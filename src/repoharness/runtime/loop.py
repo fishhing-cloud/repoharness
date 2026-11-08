@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from repoharness.context.conversation import Conversation
+from repoharness.context.manager import ContextBudgetExceeded, ContextManager
 from repoharness.contracts import (
     Message,
     ModelAttempt,
@@ -18,7 +19,7 @@ from repoharness.contracts import (
 )
 from repoharness.models.model_client import ModelClient, ModelError
 from repoharness.runtime.completion import CompletionValidator
-from repoharness.tools.base import ToolExecutor
+from repoharness.tools.base import ToolError, ToolExecutor
 
 
 class AgentRuntime:
@@ -36,6 +37,7 @@ class AgentRuntime:
         on_run_finished: Callable[[RunResult], None] | None = None,
         on_checkpoint: Callable[[str, list[Message], int], None] | None = None,
         on_model_event: Callable[[str, dict[str, Any]], None] | None = None,
+        context: ContextManager | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -46,6 +48,7 @@ class AgentRuntime:
         self.on_run_finished = on_run_finished
         self.on_checkpoint = on_checkpoint
         self.on_model_event = on_model_event
+        self.context = context
 
     def run(self, prompt: str, *, conversation: Conversation | None = None) -> RunResult:
         """在统一预算内处理用户任务，有限恢复请求故障，并通过回调持久化运行状态。"""
@@ -53,6 +56,8 @@ class AgentRuntime:
             raise ValueError("prompt must not be empty.")
         if conversation is None:
             conversation = Conversation(self.system_prompt)
+        if self.context is not None:
+            self.context.begin_conversation(conversation)
         conversation.append_user(prompt)
         rounds = 0
         tool_count = 0
@@ -92,6 +97,9 @@ class AgentRuntime:
                 usages=usages,
                 model_attempts=attempts,
                 incomplete_responses=incomplete,
+                context_metrics=(
+                    self.context.metrics.model_copy(deep=True) if self.context else None
+                ),
             )
             if self.on_run_finished is not None:
                 try:
@@ -156,6 +164,22 @@ class AgentRuntime:
                     "只使用当前提供的工具，仍须满足原有证据、测试和权限要求；"
                     "不要为赶进度捏造问题、证据或测试结果。"
                 )
+            # 先准备发送视图；预算拒绝没有发送 API，因此不消耗模型轮数或伪造 usage。
+            definitions = self.tools.definitions()
+            try:
+                request_messages = conversation.snapshot()
+                if self.context is not None:
+                    request_messages = self.context.prepare(
+                        request_messages, definitions, request_round=rounds + 1
+                    )
+            except ContextBudgetExceeded as error:
+                return finish("context_limit", error=str(error))
+            except KeyboardInterrupt:
+                return finish("interrupted")
+            except ModelError as error:
+                return finish("model_error", error=str(error))
+            except (OSError, ValueError, ToolError):
+                return finish("artifact_error", error="上下文工件准备失败，已保留原始历史。")
             rounds += 1
             failure = checkpoint("round_started")
             if failure is not None:
@@ -167,7 +191,7 @@ class AgentRuntime:
             attempts.append(attempt)
             request_started = time.monotonic()
             try:
-                response = self.model.complete(conversation.snapshot(), self.tools.definitions())
+                response = self.model.complete(request_messages, definitions)
             except ModelError as error:
                 # 请求未返回 usage 时费用未知，不能当作零 Token 或从统计中消失。
                 usages.append(TokenUsage())
@@ -237,6 +261,8 @@ class AgentRuntime:
             attempt.finish_reason = response.finish_reason
             attempt.usage = response.usage.model_copy(deep=True)
             usages.append(response.usage)
+            if self.context is not None:
+                self.context.observe_usage(response.usage.input_tokens)
             retry_number = 0
             failure = emit("model_request_finished", {"attempt": attempt.model_dump(mode="json")})
             if failure is not None:
@@ -343,6 +369,13 @@ class AgentRuntime:
                     except KeyboardInterrupt:
                         stopped = "interrupted"
                     except (OSError, ValueError):
+                        stopped = "artifact_error"
+                if self.context is not None and stopped != "artifact_error":
+                    try:
+                        self.context.observe(call, result)
+                    except KeyboardInterrupt:
+                        stopped = "interrupted"
+                    except (OSError, ValueError, ToolError):
                         stopped = "artifact_error"
             # 保存失败或取消时，剩余工具不执行，但仍补齐调用与结果配对。
             conversation.append_results(observations)

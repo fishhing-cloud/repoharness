@@ -12,6 +12,7 @@ from repoharness.permissions.policy import PermissionPolicy
 from repoharness.review.session import ReviewSession
 from repoharness.settings import Settings
 from repoharness.tools.base import ToolError
+
 from tests.fakes import ScriptedModel
 
 
@@ -82,6 +83,7 @@ def test_normal_has_only_read_tools_and_never_constructs_docker(settings, monkey
         "find_files",
         "read_file",
         "search_text",
+        "read_tool_result",
     }
     assert runtime.completion_validator is None
     for marker in ("get_review_diff", "submit_findings", "Docker", "edit_file", "PR review"):

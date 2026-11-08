@@ -7,6 +7,7 @@ import anthropic
 import httpx2 as httpx
 import openai
 import pytest
+
 from repoharness.contracts import ModelResponse, ReliabilityConfig, RunResult, RuntimeConfig
 from repoharness.evaluation.benchmark import load_artifact, usage
 from repoharness.evaluation.reporting import save_summary
@@ -317,7 +318,7 @@ def test_work_env_controls_reliability_without_changing_model_credentials(tmp_pa
 
 
 def test_unknown_failed_usage_keeps_known_subtotal_in_summary(tmp_path):
-    """失败请求用量未知，总数显示未知；成功响应的已知 Token 不能从汇总中丢失。"""
+    """重试成功后展示已知用量，并保留失败调用的缺失标记。"""
     from repoharness.contracts import TokenUsage
 
     model = FaultModel(
@@ -328,7 +329,8 @@ def test_unknown_failed_usage_keeps_known_subtotal_in_summary(tmp_path):
     )
     result = runtime(model).run("hello")
     counted = usage(result)
-    assert counted["input_tokens"] is None and counted["known_input_tokens"] == 11
+    assert counted["input_tokens"] == counted["known_input_tokens"] == 11
+    assert counted["missing_input_tokens"] == 1
     summary = save_summary(
         tmp_path,
         "run",
@@ -337,7 +339,11 @@ def test_unknown_failed_usage_keeps_known_subtotal_in_summary(tmp_path):
     )
     assert summary["usage"]["input_tokens"]["known_total"] == 11
     assert summary["reliability"]["api_attempts"] == 2
-    assert "已知部分 11" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert summary["usage"]["input_tokens"]["partial_runs"] == 1
+    assert summary["usage"]["input_tokens"]["unknown_runs"] == 0
+    assert "11（已知部分；1 次调用用量缺失）" in (tmp_path / "summary.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_partial_response_artifacts_and_load_old_metric_compatibility(tmp_path):

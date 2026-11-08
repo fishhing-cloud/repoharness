@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from repoharness.context.schemas import ContextConfig
 from repoharness.contracts import ReliabilityConfig
 
 
@@ -24,7 +26,7 @@ class BenchmarkConfig(BaseModel):
     """描述一次固定评测；默认校准只检查环境与参考补丁，不调用模型。"""
 
     model_config = ConfigDict(extra="forbid")
-    dataset: Literal["swebench_lite", "reviewbench"] = "swebench_lite"
+    mode: Literal["fix", "review"] = "fix"
     dataset_dir: Path
     task_ids: list[str] = Field(min_length=1)
     operation: Literal["calibrate", "run", "score"] = "calibrate"
@@ -41,7 +43,8 @@ class BenchmarkConfig(BaseModel):
     max_completion_corrections: int = Field(default=2, ge=0, le=8)
     review: ReviewEvaluationConfig = Field(default_factory=ReviewEvaluationConfig)
     reliability: ReliabilityConfig = Field(default_factory=ReliabilityConfig)
-    variant: str = Field(default="R1", min_length=1, max_length=100)
+    variant: str = Field(default="RepoHarness", min_length=1, max_length=100)
+    context: ContextConfig = Field(default_factory=ContextConfig)
 
     @field_validator("task_ids")
     @classmethod

@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 
 import pytest
+
 from repoharness.contracts import Message, ModelResponse, RuntimeConfig, ToolCall, ToolResult
 from repoharness.execution.config import TaskConfig
 from repoharness.permissions.policy import PermissionPolicy
@@ -380,7 +381,9 @@ def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path, revie
                 name, arguments = "read_review_file", {"path": "checkout.py"}
             else:
                 if self.step == 5:
-                    self.evidence_id = messages[-1].content.output["id"]
+                    self.evidence_id = next(
+                        m.content for m in reversed(messages) if m.role == "tool"
+                    ).output["id"]
                 name, arguments = (
                     "submit_findings",
                     {

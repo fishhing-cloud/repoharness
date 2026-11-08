@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from repoharness.contracts import TaskMode
 from repoharness.environments.schemas import EnvironmentHint
@@ -51,20 +51,20 @@ class DatasetAdapter(Protocol):
 
 
 def dataset_adapter(
-    name: str,
+    mode: Literal["fix", "review"],
     root: Path,
     *,
     review: ReviewEvaluationConfig | None = None,
     model: ModelSettings | None = None,
 ) -> DatasetAdapter:
-    """显式选择已实现的数据集适配器，不为未知数据集伪造通用评分。"""
-    if name == "swebench_lite":
+    """按评测模式选择对应的数据集加载与评分实现。"""
+    if mode == "fix":
         from repoharness.evaluation.fix_dataset import SWEBenchLiteAdapter
 
         return SWEBenchLiteAdapter(root)
-    if name == "reviewbench":
+    if mode == "review":
         # 延迟导入具体适配器，公共协议不依赖任一 Review 评分实现。
         from repoharness.evaluation.review_dataset import ReviewBenchAdapter
 
         return ReviewBenchAdapter(root, review, model)
-    raise ValueError("尚未实现该数据集的适配器：" + name)
+    raise ValueError("评测 mode 必须是 fix 或 review：" + mode)

@@ -247,7 +247,7 @@ def test_benchmark_entry_ignores_daily_work_configuration(tmp_path, monkeypatch,
         "REPOHARNESS_TASK_MODE=review\nREPOHARNESS_WORKSPACE=missing\nREPOHARNESS_EVAL_TASK=missing\n"
     )
     spec = config(root, operation="calibrate")
-    (tmp_path / "benchmark-fix.json").write_text(spec.model_dump_json())
+    (tmp_path / "benchmark.json").write_text(spec.model_dump_json())
     monkeypatch.setattr(
         evaluation_app,
         "BenchmarkRunner",
