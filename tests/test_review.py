@@ -12,7 +12,7 @@ from repoharness.review.schemas import SubmitFindingsArgs
 from repoharness.review.session import ReviewSession
 from repoharness.review.snapshot import prepare_review
 from repoharness.runtime.loop import AgentRuntime
-from repoharness.tools.get_review_diff import GetReviewDiffTool
+from repoharness.tools.git_diff import GitDiffTool
 from repoharness.tools.read_review_file import ReadReviewFileTool
 from repoharness.tools.registry import ToolRegistry
 from repoharness.tools.submit_findings import SubmitFindingsTool
@@ -57,7 +57,11 @@ def review(tmp_path):
 def registry(review):
     """将三个真实工具装配到现有权限 Hook 和 Registry。"""
     return ToolRegistry(
-        [GetReviewDiffTool(review), ReadReviewFileTool(review), SubmitFindingsTool(review)],
+        [
+            GitDiffTool("review", lambda: review),
+            ReadReviewFileTool(review),
+            SubmitFindingsTool(review),
+        ],
         policy=PermissionPolicy(review.snapshot.head, "review", TaskConfig()),
     )
 
@@ -69,8 +73,8 @@ def invoke(registry, name, **arguments):
 
 def candidate(registry):
     """先读取 diff 与两侧代码，构造一个引用真实签发证据的候选问题。"""
-    assert invoke(registry, "get_review_diff").ok
-    assert invoke(registry, "get_review_diff", path="checkout.py").ok
+    assert invoke(registry, "git_diff").ok
+    assert invoke(registry, "git_diff", path="checkout.py").ok
     record = invoke(registry, "read_review_file", path="checkout.py").output
     return {
         "summary": "发现折扣回归",
@@ -121,8 +125,8 @@ def test_pending_report_does_not_mean_no_issues(review):
 
 def test_diff_lists_added_deleted_and_modified_files_with_pagination(registry):
     """分页不能丢失新增、删除和修改文件；每个 diff 绑定相同内容版本。"""
-    first = invoke(registry, "get_review_diff", limit=1).output
-    second = invoke(registry, "get_review_diff", offset=first["next_offset"], limit=50).output
+    first = invoke(registry, "git_diff", limit=1).output
+    second = invoke(registry, "git_diff", offset=first["next_offset"], limit=50).output
     entries = first["changed_files"] + second["changed_files"]
     assert {entry["status"] for entry in entries} == {"added", "deleted", "modified"}
     assert second["next_offset"] is None
@@ -133,9 +137,7 @@ def test_diff_character_pages_reconstruct_fixed_diff(review, registry):
     """大 diff 的分页结果可以无损拼回固定内容。"""
     parts, offset = [], 0
     while True:
-        result = invoke(
-            registry, "get_review_diff", path="checkout.py", offset=offset, max_chars=11
-        )
+        result = invoke(registry, "git_diff", path="checkout.py", offset=offset, max_chars=11)
         assert result.ok
         data = result.output
         parts.append(data["diff"])
@@ -245,11 +247,11 @@ def test_no_findings_requires_explicit_submission_and_reports_coverage(review, r
         invoke(registry, "submit_findings", summary="未发现确认问题").error_type
         == "review_not_started"
     )
-    invoke(registry, "get_review_diff")
+    invoke(registry, "git_diff")
     assert (
         invoke(registry, "submit_findings", summary="未发现确认问题").error_type == "diff_not_read"
     )
-    invoke(registry, "get_review_diff", path="checkout.py")
+    invoke(registry, "git_diff", path="checkout.py")
     result = invoke(registry, "submit_findings", summary="未发现确认问题", findings=[])
     assert result.ok
     data = json.loads((review.run_dir / "findings.json").read_text(encoding="utf-8"))
@@ -274,7 +276,7 @@ def test_unchanged_input_allows_empty_review(tmp_path):
         encoding="utf-8",
     )
     session = ReviewSession(prepare_review(config, create_workspace(source, tmp_path / "runs")))
-    session.get_diff(None, 0, 20, 1000)
+    session.get_diff(max_chars=1000)
     result = session.submit(SubmitFindingsArgs(summary="没有文件变更"))
     assert result["accepted"] and result["finding_count"] == 0
 
@@ -350,10 +352,10 @@ def test_finish_artifact_failure_is_not_success():
 def test_review_tools_are_denied_in_fix_mode(review):
     """审查结果提交不能跨任务模式混用，仍由统一权限入口控制。"""
     registry = ToolRegistry(
-        [GetReviewDiffTool(review)],
+        [GitDiffTool("review", lambda: review)],
         policy=PermissionPolicy(review.snapshot.head, "fix", TaskConfig()),
     )
-    assert invoke(registry, "get_review_diff").error_type == "permission_denied"
+    assert invoke(registry, "git_diff").error_type == "permission_denied"
 
 
 def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path, review, monkeypatch):
@@ -374,9 +376,9 @@ def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path, revie
             if self.step in {1, 7}:
                 return ModelResponse(content="审查完成")
             if self.step == 2:
-                name, arguments = "get_review_diff", {}
+                name, arguments = "git_diff", {}
             elif self.step == 3:
-                name, arguments = "get_review_diff", {"path": "checkout.py"}
+                name, arguments = "git_diff", {"path": "checkout.py"}
             elif self.step == 4:
                 name, arguments = "read_review_file", {"path": "checkout.py"}
             else:
@@ -444,7 +446,7 @@ def test_scripted_demo_uses_actual_app_runtime_tools_and_reports(tmp_path, revie
 @pytest.mark.parametrize("side, path", [("base", "deleted.py"), ("head", "added.py")])
 def test_added_and_deleted_file_findings_use_the_correct_side(registry, side, path):
     """删除文件可以引用 base，新增文件可以引用 head，不能强制都按 head 路径解析。"""
-    invoke(registry, "get_review_diff", path=path)
+    invoke(registry, "git_diff", path=path)
     record = invoke(registry, "read_review_file", side=side, path=path).output
     result = invoke(
         registry,

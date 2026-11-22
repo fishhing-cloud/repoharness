@@ -12,7 +12,7 @@ from repoharness.tools.base import ToolError
 from repoharness.tools.edit_file import EditFileTool
 from repoharness.tools.read_file import ReadFileTool
 from repoharness.tools.registry import ToolRegistry
-from repoharness.workspaces.copy_workspace import create_workspace, file_manifest
+from repoharness.workspaces.copy_workspace import build_blob_manifest, create_workspace
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def test_deep_repository_copy_and_hash_exceed_windows_path_limit(tmp_path):
     task = create_workspace(source, runs)
     assert len(str(task.path / relative)) > 260
     assert not str(task.path).startswith("\\\\?\\")
-    assert file_manifest(task.path) == file_manifest(source)
+    assert build_blob_manifest(task.path) == build_blob_manifest(source)
     assert task.original_unchanged()
 
 
@@ -117,7 +117,7 @@ def test_fix_edit_records_hashes_and_keeps_original(task):
     result = edit(registry, path="app.py", old_text="return a * b", new_text="return a / b")
     assert result.ok
     data = result.output
-    assert data["before_sha256"] != data["after_sha256"]
+    assert data["before_blob"] != data["after_blob"]
     assert task.version() != original_version
     assert data["workspace_version"] == task.version()
     assert "return a / b" in (task.path / "app.py").read_text(encoding="utf-8")

@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
+
 from repoharness.contracts import Message, RunResult, ToolCall, ToolResult
 from repoharness.execution.base import TestRunner
 from repoharness.execution.config import TaskConfig
@@ -13,10 +14,12 @@ from repoharness.execution.selection import TestSelection
 from repoharness.fix.patch import PatchSnapshot
 from repoharness.fix.report import render_report
 from repoharness.fix.schemas import FixInput, SubmitFixArgs
+from repoharness.fix.verification import environment_blocked
 from repoharness.sessions.artifacts import atomic_write, write_json
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import resolve_path
 from repoharness.workspaces.copy_workspace import TaskWorkspace
+from repoharness.workspaces.diffs import compare_versions, explicit_versions
 
 
 class FixSession:
@@ -38,6 +41,8 @@ class FixSession:
         self.snapshot = PatchSnapshot(workspace, config)
         self.submission: SubmitFixArgs | None = None
         self.verified_version: str | None = None
+        self.accepted_version: str | None = None
+        self.environment_blockers: list[dict[str, Any]] = []
         self.revision = 0
         self.attempts = 0
         self.status = "pending"
@@ -48,7 +53,38 @@ class FixSession:
         self.verification_runs: list[ExecutionResult] = []
         self.save()
 
-    def get_diff(self, path: str | None, offset: int, max_chars: int) -> dict[str, Any]:
+    def get_diff(
+        self,
+        from_version: str | None = None,
+        to_version: str | None = None,
+        *,
+        path: str | None = None,
+        offset: int = 0,
+        max_chars: int = 3000,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """默认查看任务差异；显式成对版本只做已登记树的辅助比较。"""
+        if explicit_versions(from_version, to_version):
+            assert from_version is not None and to_version is not None
+            return compare_versions(
+                self.workspace,
+                from_version,
+                to_version,
+                path=path,
+                offset=offset,
+                max_chars=max_chars,
+            )
+        data = self._task_diff(path, offset, max_chars)
+        data.update(
+            comparison_kind="task",
+            from_version=data["base_version"],
+            to_version=data["workspace_version"],
+            version_kind="git_tree",
+            offset=offset,
+        )
+        return data
+
+    def _task_diff(self, path: str | None, offset: int, max_chars: int) -> dict[str, Any]:
         """读取初始副本到当前版本的 diff，长正文分页，不能更换比较基准。"""
         patch = self.snapshot.build()
         if path is None:
@@ -79,6 +115,8 @@ class FixSession:
         self.attempts += 1
         self.submission = submission.model_copy(deep=True)
         self.verified_version = None
+        self.accepted_version = None
+        self.environment_blockers = []
         self.status = "verification_failed"
         try:
             patch = self.snapshot.build()
@@ -100,6 +138,7 @@ class FixSession:
                     "未能发现可见测试入口。请补充项目环境信息，或在 "
                     "REPOHARNESS_TASK_CONFIG 中声明可信测试入口后重启任务。",
                 )
+            verified_entries = []
             for entry in self.config.tests:
                 if self.workspace.version() != patch.workspace_version:
                     raise ToolError("stale_test_result", "补丁在验证期间变化，请重新提交。")
@@ -111,6 +150,9 @@ class FixSession:
                     raise ToolError(
                         "stale_test_result", "测试绑定了其他工作区版本，不能接受该结论。"
                     )
+                if environment_blocked(result):
+                    self.environment_blockers.append(result.model_dump(mode="json"))
+                    continue  # 仅环境阻塞放宽，后续入口若出现真实测试失败仍拒绝整个提交。
                 if (
                     not result.ok
                     or result.exit_code != 0
@@ -126,19 +168,26 @@ class FixSession:
                             "test_result": result.model_dump(mode="json"),
                         },
                     )
+                verified_entries.append(entry)
             if self.workspace.version() != patch.workspace_version:
                 raise ToolError("stale_test_result", "完成验证后补丁又发生变化，请重新提交。")
             if not self.workspace.original_unchanged():
                 raise ToolError("source_changed", "验证期间原仓库发生变化，请创建新任务重新验证。")
-            self.verified_version = patch.workspace_version
+            self.accepted_version = patch.workspace_version
+            self.verified_version = None if self.environment_blockers else patch.workspace_version
             self.revision += 1
-            self.status = "submitted"
+            self.status = "submitted_unverified" if self.environment_blockers else "submitted"
             return {
                 "accepted": True,
                 "submission_revision": self.revision,
                 "workspace_version": patch.workspace_version,
                 "changed_files": [item["path"] for item in patch.files],
-                "verified_entries": list(self.config.tests),
+                "verified_entries": verified_entries,
+                "verification_status": "environment_blocked"
+                if self.environment_blockers
+                else "passed",
+                "tests_passed": not bool(self.environment_blockers),
+                "environment_blockers": self.environment_blockers,
                 "verified_targets": list(submission.targets),
                 "verification_scope": "model_selected"
                 if submission.targets
@@ -146,7 +195,11 @@ class FixSession:
                 "patch": str(self.run_dir / "patch.diff"),
                 "report": str(self.run_dir / "report.md"),
                 "note": (
-                    "最新补丁通过所选范围的可见测试；不代表全部回归、隐藏测试或语义正确性通过。"
+                    "补丁已提交，但环境准备失败，测试未验证，不能声称修复成功。"
+                    if self.environment_blockers
+                    else (
+                        "最新补丁通过所选范围的可见测试；不代表全部回归、隐藏测试或语义正确性通过。"
+                    )
                 ),
             }
         except KeyboardInterrupt:
@@ -158,10 +211,11 @@ class FixSession:
 
     def validate_completion(self, messages: Sequence[Message]) -> str | None:
         """要求最近的 submit_fix 成功且版本仍然一致，阻止提前结束或沿用旧补丁结论。"""
-        if self.verified_version is None:
+        accepted = self.accepted_version or self.verified_version
+        if accepted is None:
             return "请先修改生产代码，再调用 submit_fix 选择公开测试重跑，并提交修复说明。"
         try:
-            if self.workspace.version() != self.verified_version:
+            if self.workspace.version() != accepted:
                 return "提交后补丁已经变化，旧测试结论失效；请再次调用 submit_fix。"
             if not self.workspace.original_unchanged():
                 return "原仓库已经变化，不能将当前任务标记为验证完成。"
@@ -185,7 +239,7 @@ class FixSession:
                     if (
                         payload.get("accepted") is True
                         and payload.get("submission_revision") == self.revision
-                        and payload.get("workspace_version") == self.verified_version
+                        and payload.get("workspace_version") == accepted
                     ):
                         return None
                 break
@@ -200,8 +254,10 @@ class FixSession:
         except ValidationError:
             return
         self.test_runs.append(execution)
-        if not execution.ok and execution.workspace_version == self.verified_version:
+        if not execution.ok and execution.workspace_version == self.accepted_version:
             self.verified_version = None
+            if not environment_blocked(execution):
+                self.accepted_version = None
 
     def save(self, result: RunResult | None = None) -> None:
         """保存补丁、结构化结果和报告；中断状态与补丁是否验证分别记录。"""
@@ -231,6 +287,11 @@ class FixSession:
             "patch_sha256": hashlib.sha256(patch.text.encode("utf-8")).hexdigest(),
             "verification": {
                 "current_patch_verified": verified,
+                "accepted_version": self.accepted_version,
+                "status": "environment_blocked"
+                if self.environment_blockers and self.accepted_version == patch.workspace_version
+                else ("passed" if verified else "unverified"),
+                "environment_blockers": self.environment_blockers,
                 "verified_version": self.verified_version,
                 "required_entries": list(self.config.tests),
                 "requested_targets": list(self.submission.targets) if self.submission else [],
@@ -262,10 +323,16 @@ class FixSession:
         """所有停止路径保留当前 patch 和固定 Issue，后续聊天不覆盖任务定义。"""
         # 完成检查到工件保存之间如果有外部改动，运行结果也必须退回未完成状态。
         if result.status == "completed" and (
-            self.verified_version != self.workspace.version()
+            (self.accepted_version or self.verified_version) != self.workspace.version()
             or not self.workspace.original_unchanged()
         ):
             result.status = "validation_failed"
             result.error = "补丁或原仓库在保存前发生变化，需要重新提交验证。"
-        self.status = result.status
+        self.status = (
+            "submitted_unverified"
+            if result.status == "completed"
+            and self.environment_blockers
+            and self.verified_version is None
+            else result.status
+        )
         self.save(result)

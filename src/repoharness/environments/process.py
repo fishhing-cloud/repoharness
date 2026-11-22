@@ -2,7 +2,9 @@
 
 import subprocess
 import threading
+from io import BufferedReader
 from pathlib import Path
+from typing import cast
 
 
 def run_logged(command: list[str], log: Path, timeout: int) -> tuple[int, str]:
@@ -20,11 +22,13 @@ def run_logged(command: list[str], log: Path, timeout: int) -> tuple[int, str]:
         try:
             with log.open("wb") as stream:
                 assert process.stdout is not None
-                while chunk := process.stdout.read(8192):
+                pipe = cast(BufferedReader, process.stdout)
+                while chunk := pipe.read1(8192):
                     tail.extend(chunk)
                     del tail[:-32000]
                     part = chunk[: max(0, 2 * 1024 * 1024 - written)]
                     stream.write(part)
+                    stream.flush()  # 小块输出及时落盘，不等待累计到 8192 字节。
                     written += len(part)
         except Exception as error:
             failure.append(error)

@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
+
 from repoharness.contracts import Message, RunResult, ToolCall, ToolResult
 from repoharness.execution.result import ExecutionResult
 from repoharness.review.evidence import EvidenceStore
@@ -13,6 +14,7 @@ from repoharness.review.snapshot import ReviewSnapshot, relative_path
 from repoharness.review.validation import validate_findings
 from repoharness.sessions.artifacts import atomic_write, write_json
 from repoharness.tools.base import ToolError
+from repoharness.workspaces.diffs import compare_versions, explicit_versions
 
 
 class ReviewSession:
@@ -33,9 +35,44 @@ class ReviewSession:
         write_json(self.run_dir / "review-input.json", snapshot.metadata())
         self.save()
 
-    def get_diff(self, path: str | None, offset: int, limit: int, max_chars: int) -> dict[str, Any]:
+    def get_diff(
+        self,
+        from_version: str | None = None,
+        to_version: str | None = None,
+        *,
+        path: str | None = None,
+        offset: int = 0,
+        max_chars: int = 3000,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """默认查看任务差异；显式成对版本只做已登记树的辅助比较。"""
+        if explicit_versions(from_version, to_version):
+            assert from_version is not None and to_version is not None
+            return compare_versions(
+                self.snapshot.head,
+                from_version,
+                to_version,
+                path=path,
+                offset=offset,
+                max_chars=max_chars,
+                other=self.snapshot.base,
+            )
+        data = self._task_diff(path, offset, limit, max_chars)
+        data.update(
+            comparison_kind="task",
+            from_version=data["base_version"],
+            to_version=data["head_version"],
+            version_kind="git_tree",
+            offset=offset,
+        )
+        return data
+
+    def _task_diff(
+        self, path: str | None, offset: int, limit: int, max_chars: int
+    ) -> dict[str, Any]:
         """无 path 时分页列变更文件；指定 path 后分页读取该文件的固定 diff。"""
         self.snapshot.assert_unchanged()
+        self.snapshot.ensure_changes()
         self.scope_seen = True
         versions = {
             "base_version": self.snapshot.base_version,
@@ -84,7 +121,7 @@ class ReviewSession:
     def submit(self, submission: SubmitFindingsArgs) -> dict[str, Any]:
         """原子校验完整候选集合；失败不会把不合法 finding 保存为有效报告。"""
         if not self.scope_seen:
-            raise ToolError("review_not_started", "请先用 get_review_diff 查看审查范围。")
+            raise ToolError("review_not_started", "请先用 git_diff 查看审查范围。")
         if self.snapshot.changes and not self.diff_paths_read:
             raise ToolError(
                 "diff_not_read", "请至少读取一个变更文件的 diff；报告会列出实际覆盖范围。"
@@ -146,9 +183,13 @@ class ReviewSession:
     def save(self, result: RunResult | None = None) -> None:
         """保存结构化 finding 与模板报告，保留未提交、失败、中断及验证未完成的状态。"""
         limitations = [
-            "目录快照按过滤后的文件内容哈希固定；本版不解析 Git ref。",
+            "目录快照以 Git tree ID 固定代码版本；目录输入不解析 Git ref。",
             "只检查明显的同位置同标题重复，不提供完整的语义去重。",
         ]
+        if self.snapshot.head_commit is not None:
+            limitations[0] = (
+                "Git 起点以 commit SHA 固定，当前代码与测试绑定排除 .git 的 Git tree ID。"
+            )
         limitations.extend(
             change.path + "：" + change.limitation
             for change in self.snapshot.changes.values()

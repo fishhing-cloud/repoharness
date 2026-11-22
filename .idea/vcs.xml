@@ -2,5 +2,10 @@
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repoharness-runs/274601f7a34944e392365577ec587269/git-versions" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repoharness-runs/274601f7a34944e392365577ec587269/original" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repoharness-runs/274601f7a34944e392365577ec587269/workspace" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repoharness-runs/environment-cache/7da529ae8e5389b414aadb3c/context/source" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repoharness-runs/environment-cache/c3b70208d3c0d73906fb9bf6/context/source" vcs="Git" />
   </component>
 </project>

@@ -1,5 +1,15 @@
 # RepoHarness
 
+统一版本比较、环境构建诊断与未验证提交规则见 [说明](docs/diff-and-environment.md)。
+
+支持通过 **GitHub 官方 MCP** 读取公开 Issue / PR：Issue 接入 Fix，PR 接入 Review。
+设置 `.env` 的 `REPOHARNESS_GITHUB_URL` 后仍直接运行 **main.py**；Agent 调用
+`prepare_repository` 准备浅仓库，通过统一的 `git_diff` 查看固定版本差异。
+已有本地输入及 benchmark 的任务、评分保持不变。[配置与实现说明](docs/github-mcp.md)
+
+工作区初始版本、编辑后版本和测试绑定统一使用 **Git tree ID**，文件编辑返回 blob ID。
+Git 对象库位于任务工件内，不操作用户索引或提交。[版本机制](docs/git-versions.md)
+
 实现有限请求重试、输出截断恢复、请求审计及 Review 工具反馈。
 工作与评测共用四层上下文，历史整理默认在单次请求达到 48,000 估算 Token 时触发。
 评测统一读取 `benchmark.json`，直接在文件中调整数据集、任务 ID 和上下文参数。
@@ -83,9 +93,9 @@ Runtime 不读取 .env、不打印交互界面、不直接操作文件，也不�
 
 保留直接运行 main.py 的用法。在现有 .env 中设置 REPOHARNESS_TASK_MODE=review、REPOHARNESS_REVIEW_CONFIG=review-input.example.json，并按需要配置任务仓库和测试入口，
 即可审查自带人工案例；模型配置保持原有设置。Review 输入为两个完整目录快照，
-按内容哈希固定版本，全程不操作 Git。
+运行时以 Git tree 固定两侧快照并通过 Git diff 比较，不修改原目录或原仓库的 Git 状态。
 
-新增 get_review_diff、read_review_file、submit_findings。模型提交结构化 finding，
+新增 git_diff、read_review_file、submit_findings。模型提交结构化 finding，
 程序校验路径、版本、变更行与证据，再生成 JSON / Markdown 报告。
 共享 Loop 通过可选完成检查阻止未提交结果就提前结束，不包含 Review 业务逻辑。
 
@@ -122,7 +132,7 @@ Review 另有输入、证据、findings.json 和 report.md；Fix 另有 patch.di
 ## 第五天：完整小型修复
 
 依然直接运行 main.py。在 .env 中选择 fix、设置任务仓库、可信测试配置，以及 REPOHARNESS_FIX_CONFIG=fix-input.example.json 后，输入“开始修复”。
-新增 get_fix_diff 和 submit_fix；提交时重跑模型选择或仓库默认的测试范围，失败反馈返回模型继续修正。
+新增 git_diff 和 submit_fix；提交时重跑模型选择或仓库默认的测试范围，失败反馈返回模型继续修正。
 启动时加载并校验 Issue 文件，保存 fix-input.json；后续聊天用于启动和补充约束。完成检查核对最新补丁版本，最后生成 patch.diff、fix-result.json 和修复报告；不自动写回原仓库。
 
 [第五天使用与源码说明](docs/day05-fix.md) · [工程验收记录](docs/day05-validation.md)

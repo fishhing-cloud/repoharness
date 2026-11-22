@@ -350,10 +350,12 @@ class ReviewEvaluator:
         else:
             if self.connection is None:
                 raise ValueError("Review LLM 评分需要显式的模型连接")
-            connection = (
-                replace(self.connection, model=self.config.judge_model)
-                if self.config.judge_model
-                else self.connection
+            connection = replace(
+                self.connection,
+                model=self.config.judge_model or self.connection.model,
+                max_output_tokens=(
+                    self.config.max_judge_output_tokens or self.connection.max_output_tokens
+                ),
             )
             judgment, judge = model_judgment(
                 payload, connection, output, self.config.max_judge_attempts

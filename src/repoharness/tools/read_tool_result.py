@@ -13,7 +13,7 @@ class ReadToolResultArgs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     result_id: str = Field(pattern=r"^tool-result-[0-9]{3,}$", max_length=80)
-    section: Literal["output", "test_log", "diff", "quote"] = "output"
+    section: Literal["output", "arguments", "test_log", "diff", "quote"] = "output"
     offset: int = Field(default=0, ge=0)
     max_chars: int = Field(default=4000, ge=1, le=8000)
 
@@ -33,7 +33,8 @@ class ReadToolResultTool:
             description=(
                 "Read a registered tool-result ID from this run. Use section=output for "
                 "the original output, test_log for a registered test log, or diff/quote for "
-                "the exact original code field. "
+                "the exact original code field; arguments recovers the original tool arguments. "
+                "The returned page may be smaller than max_chars to fit its full envelope. "
                 "Offsets count characters; follow next_offset. original_ok is the old "
                 "tool's status, not this read's status. source_truncated means the saved "
                 "log is incomplete. This tool cannot issue new review evidence IDs."
@@ -45,5 +46,6 @@ class ReadToolResultTool:
         """校验参数后回读原文，未知 ID、越界和工件损坏由 Registry 统一返回错误。"""
         args = ReadToolResultArgs.model_validate(arguments)
         return self.store.read(
-            args.result_id, args.section, args.offset, args.max_chars
+            args.result_id, args.section, args.offset, args.max_chars,
+            max_result_chars=self.store.config.tool_result_chars,
         )

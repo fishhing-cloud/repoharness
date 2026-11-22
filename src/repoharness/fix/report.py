@@ -39,6 +39,8 @@ def render_report(data: dict[str, Any]) -> str:
     if not data["changed_files"]:
         lines.append("尚无实际修改。")
     lines.extend(["", "## 测试反馈", ""])
+    if data["verification"].get("status") == "environment_blocked":
+        lines.extend(["**补丁已提交，但环境准备失败，测试未验证；不代表修复成功。**", ""])
     targets = data["verification"].get("requested_targets", [])
     lines.extend(
         [

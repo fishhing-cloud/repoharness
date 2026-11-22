@@ -73,15 +73,13 @@ def test_work_records_full_result_and_context_events(tmp_path, monkeypatch):
     assert artifact.result.context_metrics.reread_calls == 1
     assert "read_tool_result" in {t.name for t in session.runtime.tools.definitions()}
     assert "edit_file" not in {t.name for t in session.runtime.tools.definitions()}
-    assert model.requests[1][0][-1].content.output["omitted"]
+    last_tool = next(m for m in reversed(model.requests[1][0]) if m.role == "tool")
+    assert last_tool.content.output["omitted"]
     run = json.loads((artifact.run_dir / "run.json").read_text(encoding="utf-8"))
     tool = next(m for m in run["messages"] if m["role"] == "tool")
     assert isinstance(tool["content"]["output"], str)
     assert len(tool["content"]["output"]) > 12000
-    events = [
-        json.loads(x)
-        for x in (artifact.run_dir / "events.jsonl").read_text().splitlines()
-    ]
+    events = [json.loads(x) for x in (artifact.run_dir / "events.jsonl").read_text().splitlines()]
     prepared = [e for e in events if e["event"] == "context_prepared"]
     assert [e["round"] for e in prepared] == [1, 2, 3]
     assert prepared[1]["prepared_wire_bytes"] < prepared[1]["original_wire_bytes"]
@@ -103,9 +101,7 @@ def test_benchmark_always_uses_context_and_rejects_disable_flags(tmp_path):
             BenchmarkConfig(**values, context={obsolete: False})
 
 
-def test_work_env_can_override_budget_without_exposing_credentials(
-    tmp_path, monkeypatch
-):
+def test_work_env_can_override_budget_without_exposing_credentials(tmp_path, monkeypatch):
     """可在.env调整整体预算与单条阈值，不需要更改主程序或命令行。"""
     for name in list(__import__("os").environ):
         if name.startswith("REPOHARNESS_"):
@@ -126,22 +122,21 @@ def test_work_env_can_override_budget_without_exposing_credentials(
     assert "offline" not in repr(loaded)
 
 
-def test_docker_runner_saves_actual_stream_and_keeps_summary_bounded(
-    tmp_path, monkeypatch
-):
+def test_docker_runner_saves_actual_stream_and_keeps_summary_bounded(tmp_path, monkeypatch):
     """仅替换Docker元数据与附着命令，真实本地管道验证日志接线，不宣称隔离验收。"""
     settings = settings_for(tmp_path)
     workspace = create_workspace(settings.workspace, settings.runs_dir)
-    config = TaskConfig.model_validate(
-        {"tests": {"unit": {"argv": ["python", "-m", "unittest"]}}}
-    )
+    config = TaskConfig.model_validate({"tests": {"unit": {"argv": ["python", "-m", "unittest"]}}})
     runner = DockerTestRunner(workspace, config, FakeCLI(), capture_full_output=True)
     popen = subprocess.Popen
     script = "import sys; sys.stdout.write('BEGIN\\n' + 'x'*150000 + '\\nEND\\n')"
-    monkeypatch.setattr(
-        "repoharness.execution.docker_runner.subprocess.Popen",
-        lambda *a, **kw: popen([sys.executable, "-c", script], **kw),
-    )
+
+    def docker_output(arguments, *args, **kwargs):
+        """只替换容器附着进程，保留版本核验实际使用的 Git 子进程。"""
+        command = [sys.executable, "-c", script] if arguments[0] == "docker" else arguments
+        return popen(command, *args, **kwargs)
+
+    monkeypatch.setattr("repoharness.execution.docker_runner.subprocess.Popen", docker_output)
     result = runner.execute("unit")
     assert result.ok and result.output_truncated and not result.output_log_truncated
     raw = Path(result.output_log).read_text()
@@ -179,9 +174,7 @@ def test_context_statistics_survive_independent_summary(tmp_path):
     summary = save_summary(tmp_path, "run", [row], 1)
     assert summary["context_metrics"]["previewed_results"] == 1
     assert summary["usage"]["input_tokens"]["known_total"] == 100
-    assert "peak_estimated_input_tokens" in (tmp_path / "summary.md").read_text(
-        encoding="utf-8"
-    )
+    assert "peak_estimated_input_tokens" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(

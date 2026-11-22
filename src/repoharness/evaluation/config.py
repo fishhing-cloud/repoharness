@@ -20,6 +20,8 @@ class ReviewEvaluationConfig(BaseModel):
     decisions_dir: Path | None = None
     judge_model: str | None = None
     max_judge_attempts: int = Field(default=2, ge=1, le=3)
+    # 裁判可单独设置输出额度；未配置时沿用原模型连接配置。
+    max_judge_output_tokens: int | None = Field(default=None, gt=0)
 
 
 class BenchmarkConfig(BaseModel):

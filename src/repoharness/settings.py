@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 
 from repoharness.context.schemas import ContextConfig
 from repoharness.contracts import ReliabilityConfig, RuntimeConfig, TaskMode
+from repoharness.integrations.github.schemas import GitHubSettings, GitHubTarget
 
 ApiFormat = Literal["openai", "anthropic"]
 
@@ -40,6 +41,7 @@ class Settings:
     environment_cache: Path | None = None
     reliability: ReliabilityConfig = field(default_factory=ReliabilityConfig)
     context: ContextConfig = field(default_factory=ContextConfig)
+    github: GitHubSettings | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,16 @@ def load_settings(project_dir: Path) -> Settings:
         return os.getenv(name) or values.get(name) or default
 
     connection = load_model_settings(project_dir, values=values)
+    github_url = get("REPOHARNESS_GITHUB_URL").strip()
+    github = None
+    if github_url:
+        github = GitHubSettings(
+            target=GitHubTarget.parse(github_url),
+            token=get("REPOHARNESS_GITHUB_TOKEN").strip(),
+            ref=get("REPOHARNESS_GITHUB_REF").strip() or None,
+            timeout=float(get("REPOHARNESS_GITHUB_TIMEOUT_SECONDS", "120")),
+            history_depth=int(get("REPOHARNESS_GITHUB_HISTORY_DEPTH", "256")),
+        )
     workspace = Path(get("REPOHARNESS_WORKSPACE", ".")).expanduser()
     if not workspace.is_absolute():
         workspace = project_dir / workspace
@@ -114,6 +126,8 @@ def load_settings(project_dir: Path) -> Settings:
         ),
     )
     mode = get("REPOHARNESS_TASK_MODE", "normal").strip().lower()
+    if github is not None:
+        mode = github.target.mode
     if mode not in {"normal", "review", "fix"}:
         raise ValueError("REPOHARNESS_TASK_MODE 必须是 normal、review 或 fix")
     backend = get("REPOHARNESS_DOCKER_BACKEND", "auto").strip().lower()
@@ -132,18 +146,20 @@ def load_settings(project_dir: Path) -> Settings:
     config_path = Path(config_value).expanduser() if config_value else None
     if config_path is not None and not config_path.is_absolute():
         config_path = project_dir / config_path
-    review_value = get("REPOHARNESS_REVIEW_CONFIG").strip() if mode == "review" else ""
+    review_value = (
+        get("REPOHARNESS_REVIEW_CONFIG").strip() if mode == "review" and github is None else ""
+    )
     review_path = Path(review_value).expanduser() if review_value else None
     if review_path is not None and not review_path.is_absolute():
         review_path = project_dir / review_path
-    if mode == "review" and review_path is None:
+    if mode == "review" and review_path is None and github is None:
         raise ValueError("review 模式必须填写 REPOHARNESS_REVIEW_CONFIG。")
     # Fix 与 Review 分别加载自己的输入；切换模式时忽略未启用的配置。
-    fix_value = get("REPOHARNESS_FIX_CONFIG").strip() if mode == "fix" else ""
+    fix_value = get("REPOHARNESS_FIX_CONFIG").strip() if mode == "fix" and github is None else ""
     fix_path = Path(fix_value).expanduser() if fix_value else None
     if fix_path is not None and not fix_path.is_absolute():
         fix_path = project_dir / fix_path
-    if mode == "fix" and fix_path is None:
+    if mode == "fix" and fix_path is None and github is None:
         raise ValueError("fix 模式必须填写 REPOHARNESS_FIX_CONFIG。")
     auto_value = get("REPOHARNESS_AUTO_ENV", "1").strip().lower()
     if auto_value not in {"0", "1", "true", "false"}:
@@ -178,4 +194,5 @@ def load_settings(project_dir: Path) -> Settings:
         environment_cache=cache_path,
         reliability=limits.reliability,
         context=context,
+        github=github,
     )

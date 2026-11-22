@@ -18,6 +18,8 @@ def dockerfile(plan: EnvironmentPlan, *, prebuilt: bool = False) -> str:
         "USER root",
         "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1",
     ]
+    if not prebuilt and plan.language == "python":
+        lines.append("ENV PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1")
     bootstrap = (
         "if ! command -v python >/dev/null 2>&1; then "
         "if command -v python3 >/dev/null 2>&1; then "
@@ -46,9 +48,7 @@ def dockerfile(plan: EnvironmentPlan, *, prebuilt: bool = False) -> str:
     lines += ["COPY container_entry.py container_setup.py environment.json /opt/repoharness/"]
     if prebuilt and plan.language == "python" and plan.repair_packages:
         # 只在构建阶段补齐诊断出的依赖，使用与任务执行一致的 Python 环境。
-        lines.append(
-            "RUN " + json.dumps(["python", "-I", "/opt/repoharness/container_setup.py"])
-        )
+        lines.append("RUN " + json.dumps(["python", "-I", "/opt/repoharness/container_setup.py"]))
     if not prebuilt:
         lines += [
             "COPY dependencies/ /opt/dependency-source/",

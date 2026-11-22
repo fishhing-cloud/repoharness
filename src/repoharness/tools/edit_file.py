@@ -1,6 +1,5 @@
 """精确编辑任务副本并返回版本证据；任务模式与文件权限由 Registry 的前置 Hook 检查。"""
 
-import hashlib
 import os
 import tempfile
 from pathlib import Path
@@ -64,7 +63,7 @@ class EditFileTool:
         )
         if len(changed) > MAX_READ_BYTES:
             raise ToolError("file_too_large", "修改后的文件超过 2 MiB，拒绝写入。")
-        before = hashlib.sha256(original).hexdigest()
+        before = workspace.versions.blob(original)
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -83,9 +82,10 @@ class EditFileTool:
                 filesystem_path(temporary).unlink()
         change = {
             "path": path.relative_to(workspace.path).as_posix(),
-            "before_sha256": before,
-            "after_sha256": hashlib.sha256(changed).hexdigest(),
+            "before_blob": before,
+            "after_blob": workspace.versions.blob(changed),
             "workspace_version": workspace.version(),
+            "version_kind": "git_tree",
         }
 
         # 变更证据随 ToolResult 交给公共记录器，不额外写独立编辑事件。

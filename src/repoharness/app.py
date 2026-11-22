@@ -7,7 +7,7 @@ from repoharness.context.conversation import Conversation
 from repoharness.contracts import ToolCall, ToolResult
 from repoharness.environments.schemas import EnvironmentError
 from repoharness.fix.session import FixSession
-from repoharness.permissions.policy import PermissionPolicy
+from repoharness.permissions.policy import PermissionPolicy, RepositoryPreparationPolicy
 from repoharness.review.session import ReviewSession
 from repoharness.runtime.loop import AgentRuntime
 from repoharness.settings import Settings, load_settings
@@ -89,9 +89,10 @@ def main(project_dir: Path | None = None) -> int:
         print(f"配置提示：{error}")
         return 2
     print(f"RepoHarness | 协议：{settings.api_format} | 模型：{settings.model}")
-    print(f"原仓库：{settings.workspace} | 模式：{settings.task_mode}")
+    source = settings.github.target.url if settings.github else settings.workspace
+    print(f"任务来源：{source} | 模式：{settings.task_mode}")
     if isinstance(runtime.tools, ToolRegistry) and isinstance(
-        runtime.tools.policy, PermissionPolicy
+        runtime.tools.policy, (PermissionPolicy, RepositoryPreparationPolicy)
     ):
         print(f"任务副本：{runtime.tools.policy.workspace.path}")
         print(f"结果目录：{runtime.tools.policy.workspace.run_dir}")
@@ -105,4 +106,8 @@ def main(project_dir: Path | None = None) -> int:
             f"{runtime.completion_validator.issue.title}"
         )
         print(f"修复报告：{runtime.completion_validator.run_dir / 'report.md'}")
-    return chat(runtime)
+    try:
+        return chat(runtime)
+    finally:
+        if isinstance(runtime.tools, ToolRegistry):
+            runtime.tools.close()

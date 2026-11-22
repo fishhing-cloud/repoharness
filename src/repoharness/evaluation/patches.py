@@ -15,7 +15,13 @@ def patch_path(label: str) -> str | None:
     if label == "/dev/null":
         return None
     if label.startswith('"'):
-        label = json.loads(label)
+        original = label
+        label, end = json.JSONDecoder().raw_decode(original)
+        if original[end:] and not original[end:].startswith("\t"):
+            raise ValueError("引用路径后只能包含制表符分隔的补丁头信息")
+    else:
+        # Git 会在含空格的未引用文件名后追加 TAB；标准补丁的时间戳也以 TAB 分隔。
+        label = label.split("\t", 1)[0]
     if not label.startswith(("a/", "b/")):
         raise ValueError("补丁路径必须含 a/ 或 b/ 前缀")
     return label[2:]

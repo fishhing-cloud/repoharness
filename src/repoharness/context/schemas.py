@@ -1,6 +1,6 @@
 """上下文预算和统计；估算值与 API 实际 Token 用量分开保存。"""
 
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -32,9 +32,7 @@ class ContextConfig(BaseModel):
         if self.model_context_tokens is not None:
             limit = min(
                 limit,
-                self.model_context_tokens
-                - max_output_tokens
-                - self.safety_margin_tokens,
+                self.model_context_tokens - max_output_tokens - self.safety_margin_tokens,
             )
         if limit <= 0:
             raise ValueError("模型窗口不足以容纳输出预算和安全余量")
@@ -64,3 +62,13 @@ class ContextMetrics(BaseModel):
     last_input_limit: int = 0
     estimate_method: str = "wire_utf8_bytes_div_3_with_usage_calibration"
     calibration_factor: float = 1.0
+
+
+class ProgressItem(BaseModel):
+    """模型记录的候选或修复假设；不作为测试通过或提交成功的权威结论。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=60)
+    summary: str = Field(min_length=1, max_length=600)
+    status: Literal["investigating", "confirmed", "resolved", "dismissed"] = "investigating"
+    source_ids: list[str] = Field(default_factory=list, max_length=8)

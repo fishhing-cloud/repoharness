@@ -1,7 +1,7 @@
 """集中处理工具入口检查、结果转换和三种模式的任务权限；运行事件由记录器保存。"""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,9 +14,17 @@ from repoharness.tools.base import Tool, ToolError
 from repoharness.tools.workspace import match_pattern, resolve_path, validate_pattern
 from repoharness.workspaces.copy_workspace import TaskWorkspace
 
-READ_TOOLS = {"list_files", "find_files", "read_file", "search_text", "read_tool_result"}
-REVIEW_TOOLS = {"get_review_diff", "read_review_file", "submit_findings"}
-FIX_TOOLS = {"get_fix_diff", "submit_fix"}
+# task_state 只维护模型笔记，不能修改仓库文件或提升工具权限。
+READ_TOOLS = {
+    "list_files",
+    "find_files",
+    "read_file",
+    "search_text",
+    "read_tool_result",
+    "task_state",
+}
+REVIEW_TOOLS = {"read_review_file", "submit_findings"}
+FIX_TOOLS = {"submit_fix"}
 PROTECTED = (
     "tests/*",
     "**/tests/*",
@@ -44,13 +52,16 @@ class ToolPolicy:
     """提供通用前后 Hook；没有任务权限策略时，仍检查调用并统一处理错误。"""
 
     def before_tool(self, call: ToolCall, tools: Mapping[str, Tool]) -> tuple[Tool, dict[str, Any]]:
-        """确认工具存在并解析 JSON 对象，返回可以执行的工具和参数；失败则抛异常。"""
+        """确认工具存在且模式绑定一致，解析 JSON 对象后返回可执行工具和参数。"""
         tool = tools.get(call.name)
         if tool is None:
             raise ToolError(
                 "unknown_tool",
                 f"未知工具 {call.name}；可选工具：{', '.join(tools)}。",
             )
+        bound_mode = getattr(tool, "task_mode", None)
+        if bound_mode is not None and bound_mode != getattr(self, "mode", bound_mode):
+            raise ToolError("permission_denied", "工具绑定的模式与当前任务不一致。")
         try:
             if len(call.arguments) > 64000:
                 raise ValueError
@@ -137,6 +148,8 @@ class PermissionPolicy(ToolPolicy):
             if self.mode != "fix":
                 raise ToolError("permission_denied", "修复专用工具只允许在 Fix 模式使用。")
             return
+        if name == "git_diff" and self.mode in {"fix", "review"}:
+            return  # 仓库及比较版本由工具绑定，不能传入任意 Git 命令或 ref。
         if name not in READ_TOOLS | {"edit_file", "run_tests"}:
             raise ToolError("permission_denied", "任务策略未授权该工具。")
         if name == "run_tests":
@@ -152,3 +165,28 @@ class PermissionPolicy(ToolPolicy):
         if name == "edit_file":
             relative = path.relative_to(self.workspace.path).as_posix()
             check_editable_path(relative, self.config)
+
+
+@dataclass(frozen=True)
+class RepositoryPreparationPolicy(ToolPolicy):
+    """GitHub 启动阶段只允许读取任务和准备仓库；就绪后复用原任务权限。"""
+
+    workspace: TaskWorkspace
+    mode: TaskMode
+    ready: Callable[[], bool]
+    configuration: Callable[[], TaskConfig]
+    metadata_tool: str
+
+    def before_tool(self, call: ToolCall, tools: Mapping[str, Tool]) -> tuple[Tool, dict[str, Any]]:
+        """所有工具权限只在此前置 Hook 检查，不让 invoke 重复检查策略。"""
+        tool, arguments = super().before_tool(call, tools)
+        if call.name in {self.metadata_tool, "prepare_repository"}:
+            return tool, arguments
+        if not self.ready():
+            raise ToolError(
+                "repository_not_prepared", "请先读取 GitHub 任务并调用 prepare_repository。"
+            )
+        PermissionPolicy(self.workspace, self.mode, self.configuration()).check_permission(
+            call.name, arguments
+        )
+        return tool, arguments

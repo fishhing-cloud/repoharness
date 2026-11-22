@@ -23,7 +23,7 @@ from repoharness.execution.config import TaskConfig, TestEntry
 from repoharness.execution.docker_cli import DockerCLI
 from repoharness.execution.docker_runner import DockerTestRunner
 from repoharness.sessions.artifacts import write_json
-from repoharness.workspaces.copy_workspace import TaskWorkspace, file_manifest
+from repoharness.workspaces.copy_workspace import TaskWorkspace, build_blob_manifest
 
 
 @dataclass
@@ -66,6 +66,45 @@ class EnvironmentManager:
     ) -> tuple[int, str]:
         """Docker 准备操作独立保存日志，参数数组不经过宿主 Shell。"""
         return run_logged(self.cli.prefix + arguments, log, timeout or self.timeout)
+
+    def _build(
+        self,
+        arguments: list[str],
+        log: Path,
+        record: dict[str, Any],
+        report: Path,
+        *,
+        phase: str,
+        attempt: int = 1,
+    ) -> tuple[int, str]:
+        """构建前公开阶段与日志位置，失败和取消保留状态，旧式 builder 总是清理中间容器。"""
+        step: dict[str, Any] = {
+            "phase": phase,
+            "attempt": attempt,
+            "status": "running",
+            "log": str(log),
+            "timeout_seconds": self.timeout,
+        }
+        record["attempts"].append(step)
+        write_json(report, record)
+        try:
+            code, output = self._command(["build", "--force-rm", *arguments], log)
+            step.update(status="completed" if code == 0 else "failed", ok=code == 0)
+            if code:
+                step["output_tail"] = output[-3000:]
+            return code, output
+        except subprocess.TimeoutExpired:
+            step.update(status="timeout", ok=False, error_type="environment_build_timeout")
+            raise EnvironmentError(
+                "environment_build_timeout",
+                "镜像构建超时，查看日志确认依赖体积与下载进度",
+                str(report),
+            ) from None
+        except KeyboardInterrupt:
+            step.update(status="interrupted", ok=False, error_type="interrupted")
+            raise
+        finally:
+            write_json(report, record)
 
     def _pull_image(
         self, image: str, directory: Path, record: dict[str, Any], report: Path
@@ -154,7 +193,7 @@ class EnvironmentManager:
             plan = discover(dependency_root, discovery_hint)
             project = Path(__file__).resolve().parents[3]
             key_data = {
-                "source": file_manifest(workspace.path),
+                "source": build_blob_manifest(workspace.path),
                 "hint": hint.model_dump(),
                 "execution": config.model_dump(mode="json"),
                 "plan": plan.model_dump(),
@@ -240,9 +279,8 @@ class EnvironmentManager:
                 shutil.copytree(workspace.path, repository_context, dirs_exist_ok=True)
                 repository_image = "repoharness-repository:" + key
                 repository_file = repository_context / plan.project_root / "Dockerfile"
-                code, output = self._command(
+                code, output = self._build(
                     [
-                        "build",
                         "-f",
                         self.cli.mount_path(repository_file),
                         "-t",
@@ -250,13 +288,9 @@ class EnvironmentManager:
                         self.cli.mount_path(repository_context),
                     ],
                     directory / "repository-build.log",
-                )
-                record["attempts"].append(
-                    {
-                        "phase": "repository_dockerfile",
-                        "ok": code == 0,
-                        "log": str(directory / "repository-build.log"),
-                    }
+                    record,
+                    report,
+                    phase="repository_dockerfile",
                 )
                 if code == 0:
                     plan.base_image, prebuilt = repository_image, True
@@ -277,7 +311,7 @@ class EnvironmentManager:
             if not prebuilt:
                 shutil.copytree(workspace.path, context / "source", dirs_exist_ok=True)
                 # setup 快照也通过工作区扫描规则过滤真实 .env、链接及 Git。
-                for name in file_manifest(dependency_root):
+                for name in build_blob_manifest(dependency_root):
                     target = context / "dependencies" / name
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(dependency_root / name, target)
@@ -295,24 +329,14 @@ class EnvironmentManager:
                     dockerfile(plan, prebuilt=prebuilt), encoding="utf-8"
                 )
                 log = directory / f"build-{attempt:02d}.log"
-                code, output = self._command(
-                    [
-                        "build",
-                        "-t",
-                        image,
-                        self.cli.mount_path(context),
-                    ],
+                code, output = self._build(
+                    ["-t", image, self.cli.mount_path(context)],
                     log,
+                    record,
+                    report,
+                    phase="build",
+                    attempt=attempt,
                 )
-                record["attempts"].append(
-                    {
-                        "phase": "build",
-                        "attempt": attempt,
-                        "ok": code == 0,
-                        "log": str(log),
-                    }
-                )
-                write_json(report, record)
                 if code:
                     if not self._repair(plan, output, prebuilt):
                         raise EnvironmentError(

@@ -29,6 +29,7 @@ from repoharness.settings import Settings
 from repoharness.tasks.setup import TaskSetup, configure_task, validate_mode
 from repoharness.tools.base import ToolError
 from repoharness.tools.registry import ToolRegistry
+from repoharness.tools.task_state import TaskStateTool
 from repoharness.workspaces.copy_workspace import TaskWorkspace, create_workspace
 
 
@@ -56,6 +57,11 @@ class TaskSession:
         """允许评测在调用 Agent 前准备环境；日常工具也调用同一份环境服务。"""
         return self.environment.prepare()
 
+    def close(self) -> None:
+        """非交互调用方可显式释放 MCP 连接，普通本地任务的工具关闭为空操作。"""
+        if isinstance(self.runtime.tools, ToolRegistry):
+            self.runtime.tools.close()
+
     def run(self, prompt: str, *, conversation: Conversation | None = None) -> RunArtifact:
         """执行共享 Loop 并返回工件，不在结束回调中调用任何数据集评测器。"""
         result = self.runtime.run(prompt, conversation=conversation)
@@ -76,6 +82,14 @@ def build_task_session(
     origin: Literal["work", "benchmark"] = "work",
 ) -> TaskSession:
     """固定输入、复制仓库并装配公共组件；环境只做静态发现，模型尚未发送请求。"""
+    if settings.github is not None:
+        if origin == "benchmark":
+            raise ValueError("评测继续使用固定数据集输入，不接入在线 GitHub 任务。")
+        from repoharness.tasks.github import build_github_session
+
+        return build_github_session(
+            settings, on_tool_result=on_tool_result, execution_config=execution_config
+        )
     validate_mode(settings)
     config = execution_config or (
         TaskConfig()
@@ -114,6 +128,16 @@ def build_task_session(
     )
     config = environment.config
     task = configure_task(settings, workspace, config, environment=environment)
+    initial_state: dict[str, str] = {}
+    if task.fix is not None:
+        initial_state["workspace_version"] = workspace.version()
+    elif task.review is not None:
+        initial_state = {
+            "base_version": task.review.snapshot.base_version,
+            "head_version": task.review.snapshot.head_version,
+        }
+    context_state = TaskContextState(settings.task_mode, initial_state)
+    task.tools.append(TaskStateTool(context_state))
     tools = ToolRegistry(task.tools, policy=PermissionPolicy(workspace, settings.task_mode, config))
     model = ModelClient(
         api_format=settings.api_format,
@@ -146,19 +170,13 @@ def build_task_session(
             "execution": config.model_dump(mode="json") if settings.task_mode != "normal" else None,
         },
     )
-    initial_state: dict[str, str] = {}
-    if task.fix is not None:
-        initial_state["workspace_version"] = workspace.version()
-    elif task.review is not None:
-        initial_state = {
-            "base_version": task.review.snapshot.base_version,
-            "head_version": task.review.snapshot.head_version,
-        }
     context = ContextManager(
-        task.result_store, api_format=settings.api_format,
+        task.result_store,
+        api_format=settings.api_format,
         max_output_tokens=settings.max_output_tokens,
         on_event=recorder.observe_context,
-        task_state=TaskContextState(settings.task_mode, initial_state),
+        task_state=context_state,
+        max_rounds=settings.max_rounds,
     )
     # 环境状态变化时，统一交给记录器保存。
     environment.on_change = recorder.record_environment

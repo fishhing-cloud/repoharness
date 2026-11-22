@@ -12,14 +12,14 @@ from repoharness.execution.config import TaskConfig
 from repoharness.execution.config import TestEntry as ConfiguredTest
 from repoharness.execution.docker_runner import DockerTestRunner
 from repoharness.execution.result import ExecutionResult
-from repoharness.fix.patch import unified_patch
+from repoharness.fix.patch import PatchSnapshot
 from repoharness.fix.schemas import FixInput, SubmitFixArgs
 from repoharness.fix.session import FixSession
 from repoharness.permissions.policy import PermissionPolicy
 from repoharness.settings import Settings
 from repoharness.tools.base import ToolError
 from repoharness.tools.edit_file import EditFileTool
-from repoharness.tools.get_fix_diff import GetFixDiffTool
+from repoharness.tools.git_diff import GitDiffTool
 from repoharness.tools.registry import ToolRegistry
 from repoharness.tools.submit_fix import SubmitFixTool
 from repoharness.workspaces.copy_workspace import create_workspace
@@ -80,7 +80,7 @@ def case(tmp_path):
     issue = FixInput(task_id="add-001", title="加法错误", description="add 应返回两数之和。")
     fix = FixSession(workspace, config, runner, issue=issue)
     tools = ToolRegistry(
-        [EditFileTool(workspace), GetFixDiffTool(fix), SubmitFixTool(fix)],
+        [EditFileTool(workspace), GitDiffTool("fix", lambda: fix), SubmitFixTool(fix)],
         policy=PermissionPolicy(workspace, "fix", config),
     )
     return workspace, config, runner, fix, tools
@@ -313,17 +313,17 @@ def test_diff_uses_initial_snapshot_and_supports_pagination(case):
     assert tools.execute(
         call("second", "edit_file", path="calc.py", old_text="a + b", new_text="a + b + 0")
     ).ok
-    full = fix.get_diff(None, 0, 32000)
+    full = fix.get_diff(max_chars=32000)
     assert "-    return a - b" in full["diff"] and "+    return a + b + 0" in full["diff"]
     chunks, offset = [], 0
     while True:
-        page = fix.get_diff("calc.py", offset, 7)
+        page = fix.get_diff(path="calc.py", offset=offset, max_chars=7)
         chunks.append(page["diff"])
         if page["next_offset"] is None:
             break
         offset = page["next_offset"]
     assert "".join(chunks) == full["diff"]
-    assert not tools.execute(call("escape", "get_fix_diff", path="../manifest.json")).ok
+    assert not tools.execute(call("escape", "git_diff", path="../manifest.json")).ok
 
 
 @pytest.mark.parametrize(
@@ -331,14 +331,45 @@ def test_diff_uses_initial_snapshot_and_supports_pagination(case):
     [(b"x=1", b"x=2"), (b"x=1\r\n", b"x=2\r\n"), (b"x=1\n", b"x=2")],
     ids=["no-eof", "crlf", "remove-eof"],
 )
-def test_patch_preserves_line_endings_and_missing_eof(before, after):
+@pytest.mark.parametrize("name", ["space name.py", "示例 file.py"])
+def test_patch_preserves_line_endings_and_missing_eof(tmp_path, before, after, name):
     """可应用的补丁必须保留原行尾和无末尾换行标记，避免只展示正确却无法复现。"""
-    patch = unified_patch("space name.py", before, after)
-    assert '"a/space name.py"' in patch
+    from repoharness.evaluation.patches import apply_patch
+
+    source = tmp_path / "original"
+    source.mkdir()
+    (source / name).write_bytes(before)
+    workspace = create_workspace(source, tmp_path / "runs")
+    snapshot = PatchSnapshot(workspace, TaskConfig())
+    (workspace.path / name).write_bytes(after)
+    result = snapshot.build()
+    patch = result.text
+    assert patch.startswith("diff --git ")
+    assert patch == workspace.versions.git.diff(
+        result.base_version, result.workspace_version, path=name
+    )
     if not before.endswith(b"\n") or not after.endswith(b"\n"):
         assert "\\ No newline at end of file" in patch
     if b"\r\n" in after:
         assert "+x=2\r\n" in patch
+    check = tmp_path / "verification"
+    check.mkdir()
+    (check / name).write_bytes(before)
+    assert apply_patch(check, patch, TaskConfig()) == [name]
+    assert (check / name).read_bytes() == after
+    assert (source / name).read_bytes() == before
+
+
+@pytest.mark.parametrize("content", [b"bad = \xff\n", b"bad = \x00\n"])
+def test_native_git_diff_does_not_bypass_text_patch_constraints(case, content):
+    """改用 Git 后仍拒绝非 UTF-8 与二进制代码，不能凭 Git 能生成差异就提交成功。"""
+    workspace, _, runner, fix, _ = case
+    (workspace.path / "calc.py").write_bytes(content)
+    patch = fix.snapshot.build()
+    assert patch.violations and not patch.text
+    with pytest.raises(ToolError) as caught:
+        fix.submit(submission())
+    assert caught.value.error_type == "invalid_patch" and not runner.runs
 
 
 def build_runtime(monkeypatch, tmp_path, case, responses, **overrides):
@@ -422,7 +453,7 @@ def test_incomplete_runtime_still_saves_patch_and_truthful_status(
     overrides = {"max_rounds": 1} if stop == "round_limit" else {}
     if stop == "tool_limit":
         overrides["max_tool_calls"] = 1
-        actions.append(response("diff", "get_fix_diff"))
+        actions.append(response("diff", "git_diff"))
     runtime, model = build_runtime(monkeypatch, tmp_path, case, actions, **overrides)
     if stop == "interrupted":
         complete = model.complete
@@ -458,11 +489,14 @@ def test_cancel_during_submit_preserves_unverified_patch(case):
 @pytest.mark.parametrize("mode", ["normal", "review"])
 def test_fix_tools_cannot_be_used_from_other_modes(case, mode):
     """即使误注册，权限 Hook 也不向其他模式开放修复提交。"""
-    workspace, config, _, _, tools = case
+    workspace, config, _, fix, _ = case
     policy = PermissionPolicy(workspace, mode, config)
-    for name in ("submit_fix", "get_fix_diff"):
-        with pytest.raises(ToolError):
-            policy.check_permission(name, {})
+    tools = ToolRegistry(
+        [GitDiffTool("fix", lambda: fix), SubmitFixTool(fix)],
+        policy=policy,
+    )
+    for name in ("submit_fix", "git_diff"):
+        assert tools.execute(call("cross-mode", name)).error_type == "permission_denied"
 
 
 def test_change_between_completion_and_finish_cannot_save_success(case):

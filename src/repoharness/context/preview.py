@@ -39,9 +39,7 @@ def bounded_metadata(values: dict[str, Any], limit: int = 1000) -> dict[str, Any
     }
 
 
-def make_preview(
-    call: ToolCall, result: ToolResult, result_id: str, limit: int
-) -> ToolResult:
+def make_preview(call: ToolCall, result: ToolResult, result_id: str, limit: int) -> ToolResult:
     """生成与原 ToolResult 同类型的模型视图，成功状态和错误类型绝不改写。"""
     output = result.output
     try:
@@ -66,13 +64,9 @@ def make_preview(
         if call.name in {"run_tests", "submit_fix"} and isinstance(output, dict):
             execution = output.get("test_result", output)
             if isinstance(execution, dict):
-                metadata = bounded_metadata(
-                    {k: v for k, v in execution.items() if k != "output"}
-                )
+                metadata = bounded_metadata({k: v for k, v in execution.items() if k != "output"})
                 payload["test_result"] = metadata
-                payload["excerpts"] = test_excerpt(
-                    str(execution.get("output", "")), text_budget
-                )
+                payload["excerpts"] = test_excerpt(str(execution.get("output", "")), text_budget)
                 if execution.get("output_log"):
                     payload["read_test_log"] = {
                         "result_id": result_id,
@@ -85,9 +79,7 @@ def make_preview(
             payload["evidence"] = bounded_metadata(
                 {k: v for k, v in output.items() if k != "quote"}
             )
-            quote, complete_line = line_prefix(
-                str(output.get("quote", "")), text_budget
-            )
+            quote, complete_line = line_prefix(str(output.get("quote", "")), text_budget)
             payload["quote_preview"] = quote
             payload["read_more"]["arguments"].update(section="quote", offset=len(quote))
             payload["quote_complete"] = len(quote) == len(str(output.get("quote", "")))
@@ -96,12 +88,8 @@ def make_preview(
             payload["shown_end_line"] = int(output.get("start_line", 1)) + max(
                 0, len(quote.splitlines()) - 1
             )
-        elif call.name in {"get_review_diff", "get_fix_diff"} and isinstance(
-            output, dict
-        ):
-            payload["metadata"] = bounded_metadata(
-                {k: v for k, v in output.items() if k != "diff"}
-            )
+        elif call.name == "git_diff" and isinstance(output, dict):
+            payload["metadata"] = bounded_metadata({k: v for k, v in output.items() if k != "diff"})
             text = str(output.get("diff", ""))
             # 优先在下一个 hunk 前结束；首个 hunk 自身过大时标明它只展示了一部分。
             boundaries = [m.start() for m in re.finditer(r"(?m)^@@", text)]
@@ -133,9 +121,7 @@ def make_preview(
             text = output if isinstance(output, str) else json_text(output)
             fragment, complete_line = line_prefix(text, text_budget)
             payload["preview"] = fragment
-            payload["preview_format"] = (
-                "text" if isinstance(output, str) else "json_fragment"
-            )
+            payload["preview_format"] = "text" if isinstance(output, str) else "json_fragment"
             payload["last_line_complete"] = complete_line
             if call.name == "read_file":
                 payload["file"] = bounded_metadata(arguments)
@@ -147,8 +133,7 @@ def make_preview(
                     int(numbers[-1])
                     if numbers
                     else (
-                        int(arguments.get("start_line", 1))
-                        + max(0, len(fragment.splitlines()) - 1)
+                        int(arguments.get("start_line", 1)) + max(0, len(fragment.splitlines()) - 1)
                     )
                 )
             payload["read_more"]["arguments"]["offset"] = len(fragment)

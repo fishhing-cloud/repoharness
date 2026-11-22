@@ -11,7 +11,7 @@ from repoharness.execution.config import TaskConfig, load_task_config
 from repoharness.execution.docker_cli import DockerCLI
 from repoharness.fix.input import load_fix_input
 from repoharness.tasks.runner import RunArtifact
-from repoharness.workspaces.copy_workspace import file_manifest
+from repoharness.workspaces.manifest_compat import matches_saved_files
 
 
 class SWEBenchLiteAdapter:
@@ -56,7 +56,7 @@ class SWEBenchLiteAdapter:
         if artifact.mode != case.mode:
             raise ValueError("运行工件模式与数据集任务不一致")
         manifest = json.loads((artifact.run_dir / "manifest.json").read_text(encoding="utf-8"))
-        if manifest["files"] != file_manifest(case.repo):
+        if not matches_saved_files(case.repo, manifest.get("git_blobs", manifest["files"])):
             raise ValueError("运行工件与任务的初始仓库快照不一致")
         expected = load_fix_input(case.fix_input) if case.fix_input else None
         actual = load_fix_input(artifact.run_dir / "fix-input.json")

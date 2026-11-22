@@ -208,7 +208,8 @@ def discover(root: Path, hint: EnvironmentHint | None = None) -> EnvironmentPlan
         for name in REQUIREMENTS:
             if read_config(root, name):
                 commands.append(["python", "-m", "pip", "install", "-r", name])
-        if packaged:
+        uv_locked = (root / "uv.lock").is_file()
+        if packaged and not uv_locked:
             suffix = "[" + ",".join(selected) + "]" if selected else ""
             commands.append(
                 ["python", "-m", "pip", "install", "--no-build-isolation", "." + suffix]
@@ -218,19 +219,33 @@ def discover(root: Path, hint: EnvironmentHint | None = None) -> EnvironmentPlan
             commands.insert(1, ["python", "-m", "pip", "install", "poetry"])
             commands.append(["poetry", "config", "virtualenvs.create", "false"])
             commands.append(["poetry", "install", "--no-interaction", "--no-root"])
-        elif (root / "uv.lock").is_file():
-            commands.insert(1, ["python", "-m", "pip", "install", "uv"])
-            commands.append(
-                [
-                    "uv",
-                    "export",
-                    "--frozen",
-                    "--no-emit-project",
-                    "--output-file",
-                    "/tmp/requirements.lock",
-                ]
+        elif uv_locked:
+            # 先安装锁定依赖，再以 --no-deps 安装项目，避免先解析最新依赖又安装一次锁文件。
+            commands = [commands[0], ["python", "-m", "pip", "install", "uv"]]
+            if build_requirements:
+                commands.append(["python", "-m", "pip", "install", *build_requirements])
+            export = [
+                "uv",
+                "export",
+                "--frozen",
+                "--no-emit-project",
+                "--no-dev",
+                "--output-file",
+                "/tmp/requirements.lock",
+            ]
+            for extra in selected:
+                export.extend(["--extra", extra])
+            for group in ("test", "tests", "dev"):
+                if group in parsed.get("dependency-groups", {}):
+                    export.extend(["--group", group])
+            commands.extend(
+                [export, ["python", "-m", "pip", "install", "-r", "/tmp/requirements.lock"]]
             )
-            commands.append(["python", "-m", "pip", "install", "-r", "/tmp/requirements.lock"])
+            if packaged:
+                commands.append(
+                    ["python", "-m", "pip", "install", "--no-build-isolation", "--no-deps", "."]
+                )
+            evidence["dependency_strategy"] = "uv_lock_first"
         groups = parsed.get("dependency-groups", {})
         dependencies = [
             item
@@ -238,8 +253,20 @@ def discover(root: Path, hint: EnvironmentHint | None = None) -> EnvironmentPlan
             for item in groups.get(key, [])
             if isinstance(item, str)
         ]
-        if dependencies:
+        if dependencies and not uv_locked:
             commands.append(["python", "-m", "pip", "install", *dependencies])
+        declared = project.get("dependencies", [])
+        heavy = [
+            item
+            for item in declared
+            if isinstance(item, str)
+            and any(
+                item.lower().startswith(name)
+                for name in ("torch", "sentence-transformers", "tensorflow")
+            )
+        ]
+        if heavy:
+            evidence["heavy_python_dependencies"] = heavy
         modules: list[str] = []
         for parent in (root / "src", root):
             if parent.is_dir():
@@ -364,6 +391,11 @@ def discover(root: Path, hint: EnvironmentHint | None = None) -> EnvironmentPlan
                 "unknown_environment",
                 "没有识别到可用的项目清单；可通过环境配置提供基础镜像、安装和测试入口",
             )
+    if plan.evidence.get("heavy_python_dependencies"):
+        plan.warnings.append(
+            "项目声明了大型机器学习依赖，默认索引可能安装 CUDA 包；"
+            "保留仓库依赖语义，如仅需 CPU 请提供明确的 CPU 环境配置。"
+        )
     plan.project_root = hint.project_root
     plan.evidence.update(evidence)
     if hint.base_image:

@@ -1,16 +1,20 @@
-"""从两个完整目录建立固定审查快照和行级 diff，全程不调用 Git。"""
+"""固定两侧 Git 代码快照，所有审查差异由 Git diff 生成并解析真实变更行。"""
 
-import difflib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from repoharness.filesystem import filesystem_path
+from repoharness.repositories.git import changed_lines
 from repoharness.review.schemas import ReviewInput, ReviewSide
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import MAX_READ_BYTES, require_file, resolve_path
-from repoharness.workspaces.copy_workspace import TaskWorkspace, create_workspace, file_manifest
+from repoharness.workspaces.copy_workspace import (
+    TaskWorkspace,
+    create_workspace,
+)
 
 
 def relative_path(value: str) -> str:
@@ -78,6 +82,16 @@ class ReviewSnapshot:
     base_version: str
     head_version: str
     changes: dict[str, ChangedFile]
+    change_loader: Callable[[], dict[str, ChangedFile]] | None = None
+    base_commit: str | None = None
+    head_commit: str | None = None
+
+    def ensure_changes(self) -> None:
+        """按需加载器仅在首次读取 diff 时执行，已有固定差异直接复用。"""
+        if self.change_loader is not None:
+            changes = self.change_loader()
+            self.changes = changes
+            self.change_loader = None
 
     def workspace(self, side: ReviewSide) -> TaskWorkspace:
         """按显式侧别返回固定副本，模型不能自行替换审查版本。"""
@@ -93,8 +107,8 @@ class ReviewSnapshot:
             raise ToolError("review_snapshot_changed", "审查快照已变化，请重新创建审查任务。")
 
     def metadata(self) -> dict[str, Any]:
-        """记录输入来源、固定版本和文件范围；明确本版采用目录快照，不伪造 Git commit。"""
-        return {
+        """记录输入来源、固定 tree ID 和已知范围，远端 commit SHA 单独保存。"""
+        data: dict[str, Any] = {
             "input_kind": "directory_snapshots",
             "title": self.specification.title,
             "description": self.specification.description,
@@ -114,6 +128,11 @@ class ReviewSnapshot:
             },
             "changed_files": [change.metadata() for change in self.changes.values()],
         }
+        if self.head_commit is not None:
+            data.update(input_kind="git_revisions", diff_loaded=self.change_loader is None)
+            data["base"]["commit_sha"] = self.base_commit
+            data["head"]["commit_sha"] = self.head_commit
+        return data
 
 
 def make_change(
@@ -122,33 +141,27 @@ def make_change(
     head: TaskWorkspace,
     before: dict[str, str],
     after: dict[str, str],
+    *,
+    base_version: str,
+    head_version: str,
 ) -> ChangedFile:
-    """比较一份文件的文本行；二进制或超限文件保留在范围中并明确报告限制。"""
+    """用 Git 比较固定两侧的单文件并解析 hunk，二进制和超限文件明确报告限制。"""
     status = "added" if name not in before else "deleted" if name not in after else "modified"
     result = ChangedFile(name, status, set(), set(), "")
     try:
-        old = read_text(base.path, name)[1] if name in before else []
-        new = read_text(head.path, name)[1] if name in after else []
+        if name in before:
+            read_text(base.path, name)
+        if name in after:
+            read_text(head.path, name)
     except (ToolError, UnicodeError, OSError) as error:
         result.limitation = (
             error.error_type if isinstance(error, ToolError) else type(error).__name__
         )
         return result
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new).get_opcodes():
-        if tag != "equal":
-            result.base_lines.update(range(i1 + 1, i2 + 1))
-            result.head_lines.update(range(j1 + 1, j2 + 1))
-    result.diff = "".join(
-        difflib.unified_diff(
-            [line + "\n" for line in old],
-            [line + "\n" for line in new],
-            fromfile="a/" + name,
-            tofile="b/" + name,
-            n=3,
-        )
-    )
-    if not result.diff:
-        result.limitation = "仅字节或换行形式变化，没有可定位的文本变更行"
+    result.diff = head.versions.git.diff(base_version, head_version, path=name)
+    result.base_lines, result.head_lines = changed_lines(result.diff)
+    if not result.base_lines and not result.head_lines:
+        result.limitation = "变更不包含可定位的文本行（如空文件）"
     return result
 
 
@@ -161,10 +174,26 @@ def prepare_review(config_path: Path, head: TaskWorkspace) -> ReviewSnapshot:
     if not source.is_absolute():
         source = config_path.parent / source
     base = create_workspace(source, head.run_dir / "review-base")
-    before, after = file_manifest(base.path), file_manifest(head.path)
+    base_state, head_state = base.snapshot(), head.snapshot()
+    before, after = base_state.blobs, head_state.blobs
+    # 两个目录各有对象库；把固定 base 写入 head 的任务库，才能由 Git 直接比较两棵树。
+    # 仅写本次任务工件，不暂存、不提交，也不修改原目录的 .git。
+    imported = head.versions.snapshot(base.path, before)
+    if imported.tree != base_state.tree:
+        raise ToolError("review_snapshot_changed", "导入审查基准时版本发生变化，请重试。")
     changes = {
-        name: make_change(name, base, head, before, after)
+        name: make_change(
+            name,
+            base,
+            head,
+            before,
+            after,
+            base_version=base_state.tree,
+            head_version=head_state.tree,
+        )
         for name in sorted(before.keys() | after.keys())
         if before.get(name) != after.get(name)
     }
-    return ReviewSnapshot(base, head, config, base.version(), head.version(), changes)
+    snapshot = ReviewSnapshot(base, head, config, base_state.tree, head_state.tree, changes)
+    snapshot.assert_unchanged()
+    return snapshot

@@ -26,7 +26,8 @@
     "matching": "llm",
     "environment": "prepare",
     "judge_model": null,
-    "max_judge_attempts": 2
+    "max_judge_attempts": 2,
+    "max_judge_output_tokens": 16384
   },
   "variant": "RepoHarness",
   "reliability": {

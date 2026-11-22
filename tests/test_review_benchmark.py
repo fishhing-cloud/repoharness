@@ -90,8 +90,8 @@ def artifact_for(root, tmp_path, *, findings=True):
     case = ReviewBenchAdapter(root).load("sample")
     workspace = create_workspace(case.repo, tmp_path / "work")
     review = ReviewSession(prepare_review(case.review_input, workspace))
-    review.get_diff(None, 0, 20, 12000)
-    review.get_diff("checkout.py", 0, 20, 12000)
+    review.get_diff(max_chars=12000)
+    review.get_diff(path="checkout.py", max_chars=12000)
     record = review.read_evidence("head", "checkout.py", 1, 2)
     item = {
         "path": "checkout.py",
@@ -408,9 +408,9 @@ def test_review_run_uses_shared_loop_and_separate_adjudication(
             self.requests.append(deepcopy(messages))
             step = len(self.requests)
             if step == 1:
-                name, args = "get_review_diff", {}
+                name, args = "git_diff", {}
             elif step == 2:
-                name, args = "get_review_diff", {"path": "checkout.py"}
+                name, args = "git_diff", {"path": "checkout.py"}
             elif step == 3:
                 name, args = "read_review_file", {"path": "checkout.py"}
             elif step == 4:

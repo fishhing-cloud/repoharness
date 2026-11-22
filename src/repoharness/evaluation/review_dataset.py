@@ -14,7 +14,8 @@ from repoharness.review.snapshot import ReviewSnapshot, prepare_review
 from repoharness.sessions.artifacts import write_json
 from repoharness.settings import ModelSettings
 from repoharness.tasks.runner import RunArtifact
-from repoharness.workspaces.copy_workspace import create_workspace, file_manifest
+from repoharness.workspaces.copy_workspace import create_workspace
+from repoharness.workspaces.manifest_compat import matches_saved_files
 
 
 class ReviewBenchAdapter:
@@ -91,7 +92,7 @@ class ReviewBenchAdapter:
         if artifact.mode != "review":
             raise ValueError("Review 评分不能接收其他工作模式的工件")
         manifest = read_json(artifact.run_dir / "manifest.json")
-        if manifest["files"] != file_manifest(case.repo):
+        if not matches_saved_files(case.repo, manifest.get("git_blobs", manifest["files"])):
             raise ValueError("Review 工件的初始 head 与固定任务不一致")
         snapshot = self._snapshot(case, output)
         labels = load_references(self._private(case), snapshot)

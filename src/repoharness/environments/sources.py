@@ -10,7 +10,8 @@ from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 from repoharness.environments.schemas import EnvironmentError, EnvironmentHint
 from repoharness.sessions.artifacts import write_json
-from repoharness.workspaces.copy_workspace import file_manifest
+from repoharness.workspaces.copy_workspace import build_blob_manifest
+from repoharness.workspaces.manifest_compat import matches_saved_files
 
 
 def download_setup(hint: EnvironmentHint, cache: Path) -> Path | None:
@@ -29,7 +30,7 @@ def download_setup(hint: EnvironmentHint, cache: Path) -> Path | None:
         raise EnvironmentError("unsafe_cache_path", "环境缓存不能是符号链接")
     if destination.is_dir() and marker.is_file():
         expected = json.loads(marker.read_text(encoding="utf-8"))
-        if expected.get("manifest") == file_manifest(destination):
+        if matches_saved_files(destination, expected.get("manifest")):
             return destination
         raise EnvironmentError("setup_cache_changed", "环境源码缓存发生变化，请使用新的缓存目录")
     if destination.exists():
@@ -80,7 +81,7 @@ def download_setup(hint: EnvironmentHint, cache: Path) -> Path | None:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with source.open(member) as incoming, target.open("wb") as outgoing:
                         shutil.copyfileobj(incoming, outgoing)
-        manifest = file_manifest(extracted)
+        manifest = build_blob_manifest(extracted)
         extracted.rename(destination)
         write_json(marker, {"commit": hint.environment_setup_commit, "manifest": manifest})
     return destination

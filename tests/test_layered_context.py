@@ -169,7 +169,7 @@ def test_failed_test_invalidates_same_version_submission():
 def test_review_state_reports_retrieval_and_evidence_separately():
     state = TaskContextState("review", {"base_version": "base", "head_version": "head"})
     state.observe(
-        ToolCall(id="diff", name="get_review_diff", arguments='{"offset": 15}'),
+        ToolCall(id="diff", name="git_diff", arguments='{"offset": 15}'),
         ToolResult(ok=True, output={"path": "a.py", "diff": "+hello"}),
     )
     state.observe(

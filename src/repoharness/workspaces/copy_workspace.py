@@ -1,17 +1,20 @@
 """创建与源仓库没有硬链接的任务副本，并保存文件版本和来源记录。"""
 
-import hashlib
 import json
 import os
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from uuid import uuid4
 
 from repoharness.filesystem import filesystem_path as _filesystem_path
+from repoharness.filesystem import normal_path
+from repoharness.repositories.git import read_blob_ids
 from repoharness.tools.base import ToolError
 from repoharness.tools.workspace import IGNORED_DIRS, private_name, validate_workspace
+from repoharness.workspaces.git_versions import GitSnapshot, GitVersions
 
 EXCLUDED = IGNORED_DIRS | {".repoharness", ".ssh", ".aws", ".codex"}
 MAX_COPY_FILES = 5000
@@ -26,10 +29,10 @@ def _scan_failure(error: OSError) -> None:
     ) from error
 
 
-def file_manifest(root: Path) -> dict[str, str]:
-    """哈希可进入任务的普通文件；拒绝复制链接、设备、秘密配置和缓存。"""
+def build_blob_manifest(root: Path) -> dict[str, str]:
+    """安全筛选普通文件并由 Git 批量计算 blob ID；不再计算 SHA-256 文件指纹。"""
     root = _filesystem_path(root)
-    result: dict[str, str] = {}
+    files: dict[str, Path] = {}
     total = visited = 0
     for directory, subdirs, names in os.walk(root, followlinks=False, onerror=_scan_failure):
         visited += len(subdirs) + len(names) + 1
@@ -48,21 +51,12 @@ def file_manifest(root: Path) -> dict[str, str]:
             if private_name(name) or path.is_symlink() or not path.is_file():
                 continue
             total += path.stat().st_size
-            if len(result) >= MAX_COPY_FILES or total > MAX_COPY_BYTES:
+            if len(files) >= MAX_COPY_FILES or total > MAX_COPY_BYTES:
                 raise ToolError(
                     "workspace_too_large", "任务副本超过 5000 文件或 100 MiB，请缩小目标仓库。"
                 )
-            with path.open("rb") as stream:
-                result[path.relative_to(root).as_posix()] = hashlib.file_digest(
-                    stream, "sha256"
-                ).hexdigest()
-    return result
-
-
-def manifest_version(manifest: dict[str, str]) -> str:
-    """把文件路径和内容哈希合成一个版本，用于绑定补丁和测试结果。"""
-    data = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(data).hexdigest()
+            files[path.relative_to(root).as_posix()] = normal_path(path)
+    return dict(zip(files, read_blob_ids(list(files.values())), strict=True))
 
 
 @dataclass(frozen=True)
@@ -74,13 +68,31 @@ class TaskWorkspace:
     run_dir: Path
     source_manifest: dict[str, str]
 
+    @cached_property
+    def versions(self) -> GitVersions:
+        """同一工作区复用内存缓存，Git 对象库位于工作区之外的任务工件中。"""
+        return GitVersions(self.run_dir / "git-versions")
+
+    def snapshot(self, manifest: dict[str, str] | None = None) -> GitSnapshot:
+        """将当前代码存为 Git 树，并核对生成期间文件未变化，拒绝混合版本。"""
+        before = build_blob_manifest(self.path) if manifest is None else manifest
+        try:
+            snapshot = self.versions.snapshot(self.path, before)
+            if build_blob_manifest(self.path) != before:
+                raise ToolError("workspace_changed", "生成 Git 代码版本期间文件发生变化，请重试。")
+        except (ToolError, OSError):
+            self.versions.invalidate()
+            raise
+        self.versions.register(snapshot.tree)
+        return snapshot
+
     def version(self) -> str:
-        """读取副本当前版本，每次测试或编辑后重新计算，避免复用旧测试结论。"""
-        return manifest_version(file_manifest(self.path))
+        """返回当前代码的 Git tree ID；编辑改变树，HEAD 和 .git 改动不会冒充代码版本。"""
+        return self.snapshot().tree
 
     def original_unchanged(self) -> bool:
         """比较源仓库的任务文件哈希；实际编辑工具从不接收源路径作为写入根目录。"""
-        return file_manifest(self.source) == self.source_manifest
+        return build_blob_manifest(self.source) == self.source_manifest
 
     def record(self, event: Mapping[str, object]) -> None:
         """只负责把完整事件追加到文件，事件字段由记录器组装。"""
@@ -94,7 +106,7 @@ def create_workspace(source: Path, runs_dir: Path) -> TaskWorkspace:
     runs_dir = runs_dir.resolve()
     if runs_dir == source or runs_dir.is_relative_to(source):
         raise ValueError("运行目录必须位于目标仓库之外，避免改变原目录或递归复制自身。")
-    original = file_manifest(source)
+    original = build_blob_manifest(source)
     run_dir = runs_dir / uuid4().hex
     work = run_dir / "workspace"
     _filesystem_path(work).mkdir(parents=True, exist_ok=False)
@@ -106,16 +118,19 @@ def create_workspace(source: Path, runs_dir: Path) -> TaskWorkspace:
         target = _filesystem_path(work / relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(origin, target, follow_symlinks=False)
-    if file_manifest(work) != original or file_manifest(source) != original:
+    if build_blob_manifest(work) != original or build_blob_manifest(source) != original:
         raise ToolError("workspace_changed", "源仓库在复制期间变化，副本未通过一致性检查。")
     task = TaskWorkspace(source, work, run_dir, original)
+    snapshot = task.snapshot()
     _filesystem_path(run_dir / "manifest.json").write_text(
         json.dumps(
             {
                 "source": str(source),
                 "workspace": str(work),
                 "files": original,
-                "version": manifest_version(original),
+                "files_integrity_algorithm": "git_blob",
+                "version": snapshot.tree,
+                "version_kind": "git_tree",
             },
             ensure_ascii=False,
             indent=2,

@@ -18,7 +18,7 @@ from repoharness.execution.result import ExecutionResult
 from repoharness.execution.selection import TestSelection, selected_entry
 from repoharness.sessions.artifacts import write_json
 from repoharness.tools.base import ToolError
-from repoharness.workspaces.copy_workspace import TaskWorkspace, file_manifest
+from repoharness.workspaces.copy_workspace import TaskWorkspace, build_blob_manifest
 
 EnvironmentObserver = Callable[[TaskConfig, dict[str, Any]], None]
 
@@ -111,7 +111,7 @@ class TaskEnvironment:
             "composer.json",
             "composer.lock",
         }
-        manifest = file_manifest(self.workspace.path)
+        manifest = build_blob_manifest(self.workspace.path)
         selected = {
             name: value
             for name, value in manifest.items()

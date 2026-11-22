@@ -23,7 +23,7 @@ class ExecutionResult(BaseModel):
     output_saved_bytes: int | None = None
     output_log_truncated: bool | None = None
     timed_out: bool = False
-    workspace_version: str
+    workspace_version: str = Field(description="执行时的代码版本；新运行使用 Git tree ID。")
     image_id: str | None = None
     container_id: str | None = None
     isolation: dict[str, Any] = Field(default_factory=dict)

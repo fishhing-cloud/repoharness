@@ -83,14 +83,8 @@ def test_small_outputs_do_not_create_artifacts(tmp_path):
 def test_failure_preview_preserves_status_and_error_region(tmp_path):
     """丢弃安装噪声的同时保留原始失败状态、版本和错误片段。"""
     ctx = manager(tmp_path)
-    text = (
-        "installing dependency\n" * 1000
-        + "\n_______ test_bad _______\nE assert 1 == 2\n"
-    )
-    text += (
-        "noise\n" * 1000
-        + "FAILED tests/test_x.py::test_bad - AssertionError\n1 failed\n"
-    )
+    text = "installing dependency\n" * 1000 + "\n_______ test_bad _______\nE assert 1 == 2\n"
+    text += "noise\n" * 1000 + "FAILED tests/test_x.py::test_bad - AssertionError\n1 failed\n"
     result = ToolResult(
         ok=False,
         error_type="tests_failed",
@@ -115,15 +109,13 @@ def test_failure_preview_preserves_status_and_error_region(tmp_path):
     assert result.output["output"] == text
 
 
-@pytest.mark.parametrize("name", ["search_text", "read_review_file", "get_review_diff"])
+@pytest.mark.parametrize("name", ["search_text", "read_review_file", "git_diff"])
 def test_structured_previews_keep_coverage_and_evidence_metadata(tmp_path, name):
     """搜索完整性、固定版本和正式证据 ID 不因预览而丢失或被重新签发。"""
     ctx = manager(tmp_path)
     if name == "search_text":
         output = {
-            "matches": [
-                {"path": f"x/{n}.py", "line": n, "text": "a" * 500} for n in range(100)
-            ],
+            "matches": [{"path": f"x/{n}.py", "line": n, "text": "a" * 500} for n in range(100)],
             "limit_reached": True,
             "limit_reason": "max_files",
             "next_offset": None,
@@ -174,9 +166,7 @@ def test_reader_paginates_unicode_and_returns_structured_objects(tmp_path):
     offset = 0
     parts = []
     while True:
-        page = tool.invoke(
-            {"result_id": "tool-result-001", "offset": offset, "max_chars": 7999}
-        )
+        page = tool.invoke({"result_id": "tool-result-001", "offset": offset, "max_chars": 7999})
         parts.append(page["content"])
         if page["next_offset"] is None:
             break
@@ -246,9 +236,7 @@ def test_budget_counts_schemas_thinking_and_does_not_delete_assistant(tmp_path):
     )
     with pytest.raises(ContextBudgetExceeded):
         ctx.prepare([Message(role="system", content="fixed"), assistant], [])
-    assert (
-        assistant.provider_metadata["anthropic"]["content"][0]["signature"] == "signed"
-    )
+    assert assistant.provider_metadata["anthropic"]["content"][0]["signature"] == "signed"
     ctx = manager(tmp_path, max_input_tokens=1024)
     tool = ToolDefinition(name="huge", description="schema " * 4000, parameters={})
     with pytest.raises(ContextBudgetExceeded):
@@ -259,9 +247,7 @@ def test_budget_stop_does_not_count_an_unsent_api_attempt(tmp_path):
     """预算拒绝保留完整任务输入，真实 API 尝试数、轮数和 usage 都不增加。"""
     ctx = manager(tmp_path, max_input_tokens=1024)
     model = ScriptedModel([])
-    result = AgentRuntime(model, ToolRegistry(), system_prompt="s", context=ctx).run(
-        "x" * 10000
-    )
+    result = AgentRuntime(model, ToolRegistry(), system_prompt="s", context=ctx).run("x" * 10000)
     assert result.status == "context_limit"
     assert result.rounds == 0 and not result.usages and not result.model_attempts
     assert result.messages[-1].content == "x" * 10000
@@ -339,7 +325,7 @@ def test_preview_reread_offsets_address_the_exact_diff_or_quote(tmp_path):
     """预览的代码字符偏移用于原文字段，不能误用为整个JSON对象的偏移。"""
     ctx = manager(tmp_path)
     diff = "--- a/x.py\n+++ b/x.py\n" + "@@ -1 +1 @@\n-old\n+new\n" * 1000
-    action = call("get_review_diff")
+    action = call("git_diff")
     ctx.observe(action, ToolResult(ok=True, output={"diff": diff, "next_offset": None}))
     preview = ctx.previews[action.id].output
     args = preview["read_more"]["arguments"]
@@ -364,15 +350,11 @@ def test_new_conversation_can_reuse_call_id_without_reusing_old_preview(tmp_path
     assert ctx.store.read("tool-result-002", "output", 0, 4)["content"] == "new\n"
 
 
-def test_result_directory_links_and_foreign_test_logs_are_rejected(
-    tmp_path, monkeypatch
-):
+def test_result_directory_links_and_foreign_test_logs_are_rejected(tmp_path, monkeypatch):
     """无需Windows链接权限也检查链接防线，外部测试日志不能被登记进公开索引。"""
     ctx = manager(tmp_path)
     old = Path.is_symlink
-    monkeypatch.setattr(
-        Path, "is_symlink", lambda p: p == ctx.store.directory or old(p)
-    )
+    monkeypatch.setattr(Path, "is_symlink", lambda p: p == ctx.store.directory or old(p))
     with pytest.raises(ToolError, match="符号链接"):
         ctx.observe(call(), ToolResult(ok=True, output="x" * 20000))
     monkeypatch.setattr(Path, "is_symlink", old)
@@ -381,9 +363,7 @@ def test_result_directory_links_and_foreign_test_logs_are_rejected(
     log = outside / "tested-001.log"
     log.write_text("hidden-canary")
     with pytest.raises(ToolError, match="越界"):
-        ctx.observe(
-            call("run_tests"), ToolResult(ok=True, output={"output_log": str(log)})
-        )
+        ctx.observe(call("run_tests"), ToolResult(ok=True, output={"output_log": str(log)}))
     assert not ctx.store.entries
 
 
@@ -403,12 +383,8 @@ def test_archive_failure_stops_after_effect_and_keeps_original_observation(tmp_p
             return "x" * 20000
 
     tool = LargeTool()
-    model = ScriptedModel(
-        [ModelResponse(tool_calls=[call("large")], finish_reason="tool_calls")]
-    )
-    result = AgentRuntime(
-        model, ToolRegistry([tool]), system_prompt="s", context=ctx
-    ).run("work")
+    model = ScriptedModel([ModelResponse(tool_calls=[call("large")], finish_reason="tool_calls")])
+    result = AgentRuntime(model, ToolRegistry([tool]), system_prompt="s", context=ctx).run("work")
     assert result.status == "artifact_error" and tool.count == 1
     assert result.rounds == 1 and result.tool_success_count == 1
     assert result.messages[-1].content.output == "x" * 20000
@@ -542,7 +518,7 @@ def test_large_single_diff_hunk_shows_code_and_marks_partial(tmp_path):
     """单个hunk超限时展示代码并标明不完整，而非只返回diff文件头。"""
     ctx = manager(tmp_path)
     text = "--- a/x.py\n+++ b/x.py\n@@ -1,1000 +1,1000 @@\n" + "+code_line\n" * 2000
-    ctx.observe(call("get_review_diff"), ToolResult(ok=True, output={"diff": text}))
+    ctx.observe(call("git_diff"), ToolResult(ok=True, output={"diff": text}))
     preview = ctx.previews["observed-1"].output
     assert "+code_line" in preview["diff_preview"] and preview["partial_hunk"]
     assert preview["last_line_complete"]

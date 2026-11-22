@@ -34,7 +34,7 @@ def validate_findings(
                     "message": "该候选所在文件的固定 diff 尚未读取，请补读后保留候选重新提交。",
                     "finding_index": index,
                     "path": name,
-                    "next_tool": "get_review_diff",
+                    "next_tool": "git_diff",
                     "arguments": {"path": name},
                 },
             )

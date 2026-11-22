@@ -31,11 +31,7 @@ class ResultStore:
 
     def _safe_file(self, path: Path, parent: Path) -> Path:
         """拒绝目录与文件链接，避免回读 ID 被替换成指向隐藏资料的路径。"""
-        if (
-            parent.is_symlink()
-            or path.is_symlink()
-            or path.resolve().parent != parent.resolve()
-        ):
+        if parent.is_symlink() or path.is_symlink() or path.resolve().parent != parent.resolve():
             raise ToolError("invalid_result_artifact", "结果工件路径越界或是符号链接。")
         return path
 
@@ -43,6 +39,13 @@ class ResultStore:
         """独占保存完整 ToolResult；重复准备同一调用时复用 ID，不覆盖原文。"""
         if call.id in self.calls:
             return self.calls[call.id]
+        if call.name == "read_tool_result" and result.ok and isinstance(result.output, dict):
+            # 回读页引用原始工件，不能把包装页再归档成另一个源。
+            source = result.output.get("result_id")
+            if not isinstance(source, str) or source not in self.entries:
+                raise ToolError("unknown_result", "回读页没有本次运行登记的原始结果。")
+            self.calls[call.id] = source
+            return source
         if self.directory.is_symlink():
             raise ToolError("invalid_result_artifact", "工具结果目录不能是符号链接。")
         self.directory.mkdir(exist_ok=True)
@@ -113,67 +116,111 @@ class ResultStore:
         return raw
 
     def read(
-        self, result_id: str, section: str, offset: int, max_chars: int
+        self,
+        result_id: str,
+        section: str,
+        offset: int,
+        max_chars: int,
+        *,
+        max_result_chars: int | None = None,
     ) -> dict[str, Any]:
-        """按字符分页读取公开结果或测试日志，不接受用户提供的磁盘路径。"""
-        entry = self.entries.get(result_id)
-        if entry is None:
-            raise ToolError(
-                "unknown_result", "该结果 ID 未在本次运行登记，请使用工具预览中的 ID。"
+        """按原文字符偏移分页；可把整个 ToolResult 包装一并限制在发送阈值内。"""
+        if section not in {"output", "arguments", "test_log", "diff", "quote"}:
+            raise ToolError("missing_result_section", "不支持该结果节。")
+        if offset < 0 or max_chars < 1:
+            raise ToolError("invalid_result_offset", "offset 必须非负，max_chars 必须为正。")
+        visited: set[str] = set()
+        # 兼容旧版本归档的回读包装，每一跳都核对登记与哈希。
+        while True:
+            if result_id in visited or len(visited) >= 32:
+                raise ToolError("invalid_result_artifact", "回读工件存在循环或过深引用。")
+            visited.add(result_id)
+            entry = self.entries.get(result_id)
+            if entry is None:
+                raise ToolError("unknown_result", "该结果 ID 未在本次运行登记。")
+            raw = self._read_checked(
+                self.directory / entry["file"],
+                self.directory,
+                entry["sha256"],
+                self.config.max_result_bytes,
             )
-        raw = self._read_checked(
-            self.directory / entry["file"],
-            self.directory,
-            entry["sha256"],
-            self.config.max_result_bytes,
-        )
-        document = json.loads(raw)
-        result = document["result"]
+            document = json.loads(raw)
+            result = document["result"]
+            old_page = result["output"]
+            if document["tool"] != "read_tool_result" or not result["ok"]:
+                break
+            if not isinstance(old_page, dict) or not isinstance(old_page.get("result_id"), str):
+                raise ToolError("invalid_result_artifact", "旧回读工件缺少源结果。")
+            if section in {"output", old_page.get("section")}:
+                offset += old_page.get("offset", 0)
+                section = old_page.get("section", "output")
+            result_id = old_page["result_id"]
         truncated = False
         if section == "test_log":
             if "test_log" not in entry:
-                raise ToolError(
-                    "missing_result_section", "该工具结果没有已登记的测试日志。"
-                )
+                raise ToolError("missing_result_section", "该工具结果没有已登记的测试日志。")
             log = self._read_checked(
                 self.run_dir / entry["test_log"],
                 self.run_dir,
                 entry["test_log_sha256"],
                 4 * 1024 * 1024,
             )
-            text = log.decode("utf-8", errors="replace")
+            value: Any = log.decode("utf-8", errors="replace")
             truncated = entry["test_log_truncated"]
-            value: Any = text
+        elif section == "arguments":
+            value = document["arguments"]
         else:
             value = result["output"]
             if section in {"diff", "quote"}:
-                if not isinstance(value, dict) or not isinstance(
-                    value.get(section), str
-                ):
-                    raise ToolError(
-                        "missing_result_section", "该结果没有对应的代码或diff原文节。"
-                    )
+                if not isinstance(value, dict) or not isinstance(value.get(section), str):
+                    raise ToolError("missing_result_section", "该结果没有对应的代码或diff原文节。")
                 value = value[section]
-            text = value if isinstance(value, str) else json_text(value)
+        text = value if isinstance(value, str) else json_text(value)
         if offset > len(text):
-            raise ToolError(
-                "invalid_result_offset", "offset 超过结果长度，请使用 next_offset。"
+            raise ToolError("invalid_result_offset", "offset 超过结果长度，请使用 next_offset。")
+        requested_end = min(len(text), offset + max_chars)
+
+        def make_page(end: int) -> dict[str, Any]:
+            """所有偏移始终对应源内容；JSON 转义只参与页面大小计量。"""
+            complete = offset == 0 and end == len(text)
+            return {
+                "result_id": result_id,
+                "tool": entry["tool"],
+                "section": section,
+                "original_ok": result["ok"],
+                "original_error_type": result["error_type"],
+                "content": value if complete else text[offset:end],
+                "content_format": "json" if complete and not isinstance(value, str) else "text",
+                "offset": offset,
+                "next_offset": end if end < len(text) else None,
+                "offset_unit": "characters",
+                "total_chars": len(text),
+                "source_truncated": truncated,
+                "page_limited_by_budget": end < requested_end,
+            }
+
+        page = make_page(requested_end)
+        if max_result_chars is None:
+            return page
+
+        def fits(candidate: dict[str, Any]) -> bool:
+            """预留 ToolResult 与所有分页元数据，防止读取页再次触发预览。"""
+            return (
+                len(json_text(ToolResult(ok=True, output=candidate).model_dump(mode="json")))
+                <= max_result_chars
             )
-        end = min(len(text), offset + max_chars)
-        complete = offset == 0 and end == len(text)
-        return {
-            "result_id": result_id,
-            "tool": entry["tool"],
-            "section": section,
-            "original_ok": result["ok"],
-            "original_error_type": result["error_type"],
-            "content": value if complete else text[offset:end],
-            "content_format": "json"
-            if complete and not isinstance(value, str)
-            else "text",
-            "offset": offset,
-            "next_offset": end if end < len(text) else None,
-            "offset_unit": "characters",
-            "total_chars": len(text),
-            "source_truncated": truncated,
-        }
+
+        if fits(page):
+            return page
+        low, high = offset, requested_end
+        if not fits(make_page(low)):
+            raise ToolError("result_page_limit", "分页元数据超出发送上限。")
+        while low < high:
+            middle = (low + high + 1) // 2
+            if fits(make_page(middle)):
+                low = middle
+            else:
+                high = middle - 1
+        if low == offset and offset < len(text):
+            raise ToolError("result_page_limit", "发送上限不足以容纳一个原文字符。")
+        return make_page(low)

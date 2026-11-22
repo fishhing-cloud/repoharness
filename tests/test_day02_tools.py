@@ -4,6 +4,7 @@ import json
 import re
 
 import pytest
+
 from repoharness import app
 from repoharness.contracts import ModelResponse, RuntimeConfig, ToolCall
 from repoharness.runtime.loop import AgentRuntime
@@ -13,7 +14,6 @@ from repoharness.tools.list_files import ListFilesTool
 from repoharness.tools.read_file import ReadFileTool
 from repoharness.tools.registry import ToolRegistry
 from repoharness.tools.search_text import SearchTextTool
-
 from tests.fakes import ScriptedModel
 
 
@@ -349,6 +349,7 @@ def test_application_registers_fixed_tools(repository, monkeypatch):
         "search_text",
         "read_file",
         "read_tool_result",
+        "task_state",
     }
 
 

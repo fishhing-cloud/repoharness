@@ -31,6 +31,13 @@ class ToolRegistry:
         """返回 schema 副本，避免模型适配器或调用者意外改动注册表。"""
         return [definition.model_copy(deep=True) for definition in self._definitions]
 
+    def close(self) -> None:
+        """释放具备连接资源的工具；普通本地工具无需实现 close。"""
+        for tool in self._tools.values():
+            close = getattr(tool, "close", None)
+            if callable(close):
+                close()
+
     def execute(self, call: ToolCall) -> ToolResult:
         """前置检查通过才执行；普通异常交后置 Hook 转换，用户中断继续向 Runtime 传播。"""
         output: ToolOutput = ""

@@ -3,6 +3,7 @@
 from typing import Any
 
 from pydantic import ConfigDict, Field
+
 from repoharness.contracts import ToolDefinition
 from repoharness.fix.schemas import Detail
 from repoharness.fix.schemas import SubmitFixArgs as FixSubmission
@@ -31,6 +32,8 @@ class SubmitFixTool:
         return ToolDefinition(
             name="submit_fix",
             description=(
+                "Environment preparation failure permits an explicitly UNVERIFIED submission; "
+                "actual test failures still block. "
                 "Submit summary, changes and unresolved_issues after editing production code. "
                 "Choose targets yourself: directories, Python files or pytest node IDs. "
                 "Omitted targets or [] uses project defaults. Reruns tests on the current patch "

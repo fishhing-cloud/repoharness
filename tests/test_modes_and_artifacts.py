@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+
 from repoharness import app
 from repoharness.context.conversation import Conversation
 from repoharness.contracts import ModelResponse, ToolCall, ToolResult
@@ -12,7 +13,6 @@ from repoharness.permissions.policy import PermissionPolicy
 from repoharness.review.session import ReviewSession
 from repoharness.settings import Settings
 from repoharness.tools.base import ToolError
-
 from tests.fakes import ScriptedModel
 
 
@@ -84,9 +84,10 @@ def test_normal_has_only_read_tools_and_never_constructs_docker(settings, monkey
         "read_file",
         "search_text",
         "read_tool_result",
+        "task_state",
     }
     assert runtime.completion_validator is None
-    for marker in ("get_review_diff", "submit_findings", "Docker", "edit_file", "PR review"):
+    for marker in ("git_diff", "submit_findings", "Docker", "edit_file", "PR review"):
         assert marker not in runtime.system_prompt
     assert runtime.run("解释 sample.py").status == "completed"
     assert len(model.requests) == 1
@@ -232,8 +233,8 @@ def test_review_keeps_business_reports_and_also_writes_common_artifacts(settings
         monkeypatch,
         replace(settings, task_mode="review"),
         [
-            call("scope", "get_review_diff"),
-            call("diff", "get_review_diff", path="sample.py"),
+            call("scope", "git_diff"),
+            call("diff", "git_diff", path="sample.py"),
             call("submit", "submit_findings", summary="未发现确认问题", findings=[]),
             ModelResponse(content="已提交审查结果"),
         ],
@@ -443,7 +444,7 @@ def test_file_edit_keeps_only_generic_tool_observation(settings, monkeypatch):
     assert observations[0]["task_mode"] == "fix"
     change = observations[0]["result"]["output"]
     assert "event" not in change and change["path"] == "sample.py"
-    assert change["before_sha256"] != change["after_sha256"]
+    assert change["before_blob"] != change["after_blob"]
     assert change["workspace_version"] == runtime.tools.policy.workspace.version()
     assert not any(item["event"] == "tool_finished" for item in records)
     assert runtime.tools.policy.workspace.original_unchanged()
